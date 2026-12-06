@@ -8607,6 +8607,83 @@ window.addEventListener("DOMContentLoaded", () => {
   CreditSystem.renderHomeWidget();
 });
 </script>
+<script>
+/* ==========================================================================
+   悬浮提示框精准修复：信誉分/星级专属详解 + 无说明内容统一提示规范
+   ========================================================================== */
+(function upgradeHoloTooltip() {
+  const _prevBuild = HoloTooltip.buildRichContent.bind(HoloTooltip);
+
+  HoloTooltip.buildRichContent = function(target) {
+    const fallback = (target.getAttribute("data-tt") || "").trim();
+    const innerTxt = (target.textContent || "").trim();
+    const fullText = (fallback + " " + innerTxt).trim();
+
+    // 1. 优先拦截【信誉分】徽章，防止被误判为排位段位
+    if (fullText.includes("信誉分：") || (target.closest("#menu-credit-corner") && innerTxt.includes("信誉"))) {
+      const score = CreditSystem.getScore();
+      const d = DeviceProfile.data || {};
+      let banTxt = "✔ 全部竞技模式畅通";
+      let col = "#ffd700";
+      if (score <= 25) { banTxt = "⛔ 禁止一切多人联机"; col = "#ff4757"; }
+      else if (score <= 60) { banTxt = "⛔ 禁止排位与巅峰对决"; col = "#ff6b81"; }
+      else if (score <= 95) { banTxt = "⚠️ 禁止巅峰对决"; col = "#ff9f43"; }
+      else if (score < 100) { col = "#00f2fe"; }
+
+      return {
+        col,
+        html: `
+          <div class="tt-header"><span>🛡️ 竞技信誉分 · ${score} / 100</span><span class="tt-tag">守则认证</span></div>
+          <div class="tt-lore">“言出必行，善始善终，乃诸神演武之立身根本。”</div>
+          <div class="tt-row"><span>当前权限状态：</span><b style="color:${col};">${banTxt}</b></div>
+          <div class="tt-row"><span>本月强制退出：</span><b style="color:#e2e8f0;">${d.monthlyForceQuits || 0} 次（下次强退 -${3 + (d.monthlyForceQuits || 0)} 分）</b></div>`
+      };
+    }
+
+    // 2. 优先拦截【信誉星级】徽章，防止被误判为巅峰对决
+    if (fullText.includes("信誉星级：") || (target.closest("#menu-credit-corner") && innerTxt.includes("星"))) {
+      const exp = CreditSystem.getExp();
+      const st = CreditSystem.getStarInfo(exp);
+      const d = DeviceProfile.data || {};
+      const remain = Math.max(0, st.dailyCap - (d.dailyRecovered || 0));
+      return {
+        col: st.col,
+        html: `
+          <div class="tt-header"><span>⭐ 信誉星级 · ${st.star}星（${st.name}）</span><span class="tt-tag">星级资质</span></div>
+          <div class="tt-lore">“满分完赛每局 +10 经验（12000封顶），扣分同步扣除 10 倍经验。”</div>
+          <div class="tt-row"><span>当前星级经验：</span><b style="color:#ffd700;">${exp} / 12000</b></div>
+          <div class="tt-row"><span>每日恢复上限：</span><b style="color:#2ecc71;">${st.dailyCap} 分/日（今日还可恢复 ${remain} 分）</b></div>`
+      };
+    }
+
+    // 3. 已知四大系统（排位、巅峰、称号、熟练度）走原有精密解析
+    if (
+      target.classList.contains("rank-pill") ||
+      target.classList.contains("peak-pill") ||
+      target.classList.contains("title-pill") ||
+      target.classList.contains("prof-badge")
+    ) {
+      return _prevBuild(target);
+    }
+
+    // 4. 通用元素兜底规则：若没有额外可说的详细说明，统一提示“该【xxx】暂无详细提示”
+    const itemName = (innerTxt || fallback || "元素").replace(/\s+/g, " ").slice(0, 18);
+    if (!fallback || fallback === innerTxt) {
+      return {
+        col: "#94a3b8",
+        html: `
+          <div class="tt-header"><span>✦ ${itemName}</span><span class="tt-tag">系统说明</span></div>
+          <div style="color:#94a3b8;">该【${itemName}】暂无详细提示。</div>`
+      };
+    }
+
+    return {
+      col: "#00f2fe",
+      html: `<div class="tt-header"><span>✦ ${itemName}</span><span class="tt-tag">详情</span></div><div>${fallback}</div>`
+    };
+  };
+})();
+</script>
 
 </body>
 </html>
