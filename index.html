@@ -8001,6 +8001,51 @@ OnlinePVP.onMsg = function(msg) {
   _fixHandshakeOnMsg(msg);
 };
 </script>
+<script>
+/* ==========================================================================
+   联机独立随机卡池补丁：确保房主与挑战者各自抽取完全独立的随机命格与双天赋
+   ========================================================================== */
+(function fixIndependentDraftPools() {
+  function pickRandom3(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, 3);
+  }
+
+  // 挑战者每次加入新房间时重置独立抽卡标记
+  const _origJoin = OnlinePVP.joinRoom.bind(OnlinePVP);
+  OnlinePVP.joinRoom = function(code) {
+    this._clientPoolRolled = false;
+    _origJoin(code);
+  };
+
+  // 挑战者收到同步进入抽卡信号后，立即在本地独立随机抽取属于自己的 3 命格 + 3 天赋 + 3 奥义
+  const _origDraftOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+  OnlinePVP.onMsg = function(msg) {
+    _origDraftOnMsg(msg);
+    if (msg && msg.type === "DRAFT_POOL_SYNC" && !this.isHost && !this._clientPoolRolled) {
+      this._clientPoolRolled = true;
+      if (Game.draftState) {
+        const newD = pickRandom3(DESTINIES);
+        const newS = pickRandom3(SPEC_POOL);
+        const newU = pickRandom3(ULT_POOL);
+        Game.draftState.poolD = newD;
+        Game.draftState.poolS = newS;
+        Game.draftState.poolU = newU;
+        if (Game.draftState.chosen) {
+          Game.draftState.chosen = { d: newD[0], s: newS[0], u: newU[0] };
+        }
+        if (typeof Game.renderDraft === "function") {
+          Game.renderDraft();
+        }
+      }
+    }
+  };
+})();
+</script>
 
 </body>
 </html>
