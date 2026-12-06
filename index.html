@@ -5390,6 +5390,671 @@ RankVisuals.getPeakSVG = function(pk) {
   return EmblemCraft.peak[pk.title] || EmblemCraft.peak["寄世蜉蝣"];
 };
 </script>
+<style>
+.hero-showcase {
+  display: flex; align-items: center; justify-content: center; gap: 18px;
+  padding: 12px 16px; margin: 4px auto; border-radius: 14px;
+  background: radial-gradient(circle at 50% 50%, rgba(255,215,0,0.08), rgba(9,13,22,0.65));
+  border: 1px solid rgba(255,215,0,0.22); width: min(540px, 94%);
+}
+.hero-arrow {
+  width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid rgba(255,215,0,0.45);
+  background: rgba(15,23,42,0.85); color: #ffd700; font-size: 16px; font-weight: 900;
+  cursor: pointer; display: flex; align-items: center; justify-content: center; transition: 0.15s;
+}
+.hero-arrow:hover { background: rgba(255,215,0,0.25); transform: scale(1.08); }
+.hero-stage {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 195px;
+}
+.hero-stars-row {
+  display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 6px; min-height: 24px;
+}
+.hero-big-svg { width: 132px; height: 132px; overflow: visible; filter: drop-shadow(0 6px 18px rgba(0,0,0,0.65)); }
+@keyframes heroStarGlow { 0%, 100% { transform: scale(1); filter: drop-shadow(0 0 4px #ffd700); } 50% { transform: scale(1.16); filter: drop-shadow(0 0 11px #ffffff); } }
+.star-lit { animation: heroStarGlow 2.2s ease-in-out infinite; }
+</style>
+
+<script>
+const BigEmblems = { rank: {}, peak: {}, page: 0 };
+
+// 1. 严格锁定：总星数未满 93 星（未达【曜阳】）时，全局与战斗内巅峰对决均显示“未解锁”
+RankConfig.isPeakUnlocked = function(totalStars = Number(DeviceProfile.data?.rankStars || 0)) {
+  return Number(totalStars) >= this.getBaseTotalStars();
+};
+
+RankVisuals.renderPeakBadge = function(peakPts = 0, totalStars = Number(DeviceProfile.data?.rankStars || 0)) {
+  if (!RankConfig.isPeakUnlocked(totalStars)) {
+    return `<span class="peak-pill" style="color:#64748b;opacity:0.78;" title="巅峰对决未解锁（需排位晋升至【曜阳】段位解锁）">
+      <svg class="peak-svg" viewBox="0 0 32 32"><polygon points="16,3 28,16 16,29 4,16" fill="rgba(30,41,59,0.6)" stroke="#64748b" stroke-width="1.6" stroke-dasharray="3 2"/><rect x="12" y="14" width="8" height="7" rx="1.5" fill="none" stroke="#94a3b8" stroke-width="1.4"/><path d="M13.5 14 V11.5 A2.5 2.5 0 0 1 18.5 11.5 V14" fill="none" stroke="#94a3b8" stroke-width="1.4"/></svg>
+      <span>巅峰·未解锁</span></span>`;
+  }
+  const pk = RankConfig.parsePeak(peakPts);
+  const animCls = pk.isDust ? "em-rainbow" : (peakPts >= 4000 ? "em-moon" : "");
+  return `<span class="peak-pill ${animCls}" style="color:${pk.col};filter:drop-shadow(0 0 6px ${pk.col});" title="巅峰对决：${pk.pts}分 (${pk.title})">${this.getPeakSVG(pk)}<span>${pk.title}·${pk.pts}</span></span>`;
+};
+
+// 同步修复战斗内顶部 HUD 传入双方各自真实星数以判定巅峰是否解锁
+const _lockPeakRenderBattle = Game.renderBattle.bind(Game);
+Game.renderBattle = function() {
+  _lockPeakRenderBattle();
+  const hud = document.getElementById("battle-hud");
+  if (!hud || !this.p1 || !this.p2) return;
+  const s1 = this.p1.rankStars !== undefined ? this.p1.rankStars : Number(DeviceProfile.data.rankStars || 0);
+  const k1 = this.p1.peakPts !== undefined ? this.p1.peakPts : Number(DeviceProfile.data.peakPoints || 0);
+  const s2 = this.p2.rankStars !== undefined ? this.p2.rankStars : 0;
+  const k2 = this.p2.peakPts !== undefined ? this.p2.peakPts : 0;
+  const cols = hud.children;
+  if (cols[0]) {
+    const oldRow = cols[0].querySelector("div:last-child");
+    if (oldRow && oldRow.innerHTML.includes("rank-pill")) oldRow.innerHTML = `${RankVisuals.renderRankBadge(s1)}${RankVisuals.renderPeakBadge(k1, s1)}`;
+  }
+  if (cols[2]) {
+    const oldRow = cols[2].querySelector("div:last-child");
+    if (oldRow && oldRow.innerHTML.includes("rank-pill")) oldRow.innerHTML = `${RankVisuals.renderRankBadge(s2)}${RankVisuals.renderPeakBadge(k2, s2)}`;
+  }
+};
+
+// 2. 渲染图标上方的实体星星（基础段位显示已点亮/未点亮星槽，曜阳与星寰显示金色星冠+数字）
+BigEmblems.renderTopStars = function(rk) {
+  if (rk.stage === "BASE") {
+    let html = "";
+    for (let i = 0; i < rk.maxStars; i++) {
+      const lit = i < rk.stars;
+      html += `<svg width="20" height="20" viewBox="0 0 24 24" class="${lit ? "star-lit" : ""}">
+        <polygon points="12,1.5 15.1,8.2 22.5,9.1 17,14.1 18.4,21.5 12,17.8 5.6,21.5 7,14.1 1.5,9.1 8.9,8.2"
+          fill="${lit ? "#ffd700" : "rgba(30,41,59,0.7)"}" stroke="${lit ? "#ffffff" : "#64748b"}" stroke-width="1.5"/>
+      </svg>`;
+    }
+    return html;
+  }
+  return `<svg width="22" height="22" viewBox="0 0 24 24" class="star-lit"><polygon points="12,1.5 15.1,8.2 22.5,9.1 17,14.1 18.4,21.5 12,17.8 5.6,21.5 7,14.1 1.5,9.1 8.9,8.2" fill="#ffd700" stroke="#ffffff" stroke-width="1.5"/></svg>
+    <span style="font-size:16px;font-weight:900;color:#ffd700;text-shadow:0 0 8px rgba(255,215,0,0.8);">× ${rk.stars}</span>`;
+};
+
+// 3. 演武大厅主页面：彻底清除“实战熟练度”字样，渲染可左右翻页的排位/巅峰大纹章展示台
+BigEmblems.renderHomeShowcase = function() {
+  const mBar = document.getElementById("menu-profile-bar");
+  if (!mBar) return;
+  const d = DeviceProfile.data;
+  const totalStars = Number(d.rankStars || 0);
+  const peakPts = Number(d.peakPoints || 0);
+  const rk = RankConfig.parseRank(totalStars);
+  const pk = RankConfig.parsePeak(peakPts);
+  const peakUnlocked = RankConfig.isPeakUnlocked(totalStars);
+
+  let stageHTML = "";
+  if (this.page === 0) {
+    const bigSvg = this.rank[rk.tierIdx] || EmblemCraft.rank[rk.tierIdx] || "";
+    stageHTML = `
+      <div class="hero-stars-row">${this.renderTopStars(rk)}</div>
+      <div class="rank-pill" style="padding:0 !important;" title="${rk.fullTitle}">${bigSvg}</div>
+      <div style="margin-top:6px;font-size:17px;font-weight:900;color:${rk.border};text-shadow:0 0 10px ${rk.c2};">${rk.name} ${rk.sub}</div>
+      <div style="font-size:11.5px;color:#94a3b8;margin-top:2px;">竞技排位荣誉殿堂（第 1 / 2 页）</div>`;
+  } else {
+    if (!peakUnlocked) {
+      stageHTML = `
+        <div class="hero-stars-row"><span style="font-size:11.5px;color:#64748b;">需排位晋升至【曜阳】解锁</span></div>
+        <svg class="hero-big-svg" viewBox="0 0 120 120" style="opacity:0.65;">
+          <polygon points="60,8 112,60 60,112 8,60" fill="rgba(15,23,42,0.85)" stroke="#475569" stroke-width="2.5" stroke-dasharray="6 4"/>
+          <rect x="44" y="54" width="32" height="26" rx="5" fill="none" stroke="#94a3b8" stroke-width="3"/>
+          <path d="M50 54 V43 A10 10 0 0 1 70 43 V54" fill="none" stroke="#94a3b8" stroke-width="3"/>
+        </svg>
+        <div style="margin-top:8px;font-size:16px;font-weight:900;color:#94a3b8;">巅峰对决 · 未解锁</div>
+        <div style="font-size:12px;color:#64748b;margin-top:2px;">当前星数：${totalStars} / 93 ★（第 2 / 2 页）</div>`;
+    } else {
+      const pKey = pk.isDust ? "光尘" : pk.title;
+      const bigPeakSvg = this.peak[pKey] || EmblemCraft.peak[pKey] || "";
+      stageHTML = `
+        <div class="hero-stars-row"><span style="font-size:12px;color:${pk.col};font-weight:800;">✦ 巅峰对决至高境界 ✦</span></div>
+        <div class="peak-pill" style="padding:0 !important;" title="巅峰对决：${pk.pts}分 (${pk.title})">${bigPeakSvg}</div>
+        <div style="margin-top:6px;font-size:17px;font-weight:900;color:${pk.col};text-shadow:0 0 10px ${pk.col};">${pk.title}</div>
+        <div style="margin-top:2px;font-size:15px;font-weight:900;color:#ffd700;">巅峰积分：${pk.pts} 分</div>`;
+    }
+  }
+
+  mBar.innerHTML = `
+    <div>当前设备账号：<b>${d.nickname}</b>（${DeviceProfile.fingerprint} · 槽位#${DeviceProfile.subSlot}） | 佩戴称号：<span class="title-pill">${d.equippedTitle}</span></div>
+    <div class="hero-showcase">
+      <button class="hero-arrow" onclick="BigEmblems.page=(BigEmblems.page+1)%2;BigEmblems.renderHomeShowcase()" title="上一页">◀</button>
+      <div class="hero-stage">${stageHTML}</div>
+      <button class="hero-arrow" onclick="BigEmblems.page=(BigEmblems.page+1)%2;BigEmblems.renderHomeShowcase()" title="下一页">▶</button>
+    </div>`;
+};
+
+const _heroSyncTopBar = Game.syncTopBar.bind(Game);
+Game.syncTopBar = function() {
+  _heroSyncTopBar();
+  BigEmblems.renderHomeShowcase();
+};
+window.addEventListener("DOMContentLoaded", () => BigEmblems.renderHomeShowcase());
+</script>
+<script>
+BigEmblems.rank[0] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="br0_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a7f3d0" stop-opacity="0.85"/><stop offset="50%" stop-color="#10b981" stop-opacity="0.3"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="br0_glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e3a5f" stop-opacity="0.9"/><stop offset="50%" stop-color="#0f2942" stop-opacity="0.95"/><stop offset="100%" stop-color="#064e3b"/>
+    </linearGradient>
+    <linearGradient id="br0_frame" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ecfdf5"/><stop offset="50%" stop-color="#6ee7b7"/><stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#br0_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="48" fill="none" stroke="#34d399" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.65"/>
+  <path d="M18 82 Q38 66 60 76 Q82 66 102 82 Q82 94 60 88 Q38 94 18 82 Z" fill="rgba(16,185,129,0.22)" stroke="#6ee7b7" stroke-width="1.5"/>
+  <path d="M26 72 Q42 58 60 66 Q78 58 94 72" fill="none" stroke="#a7f3d0" stroke-width="1.3"/>
+  <polygon points="60,12 86,34 78,84 42,84 34,34" fill="url(#br0_glass)" stroke="url(#br0_frame)" stroke-width="2.4"/>
+  <polygon points="60,18 80,36 73,78 47,78 40,36" fill="none" stroke="#a7f3d0" stroke-width="1" opacity="0.75"/>
+  <line x1="60" y1="12" x2="60" y2="84" stroke="#6ee7b7" stroke-width="0.9" opacity="0.45"/>
+  <polygon points="60,38 72,54 60,70 48,54" fill="rgba(167,243,208,0.35)" stroke="#ecfdf5" stroke-width="1.4"/>
+  <circle cx="60" cy="54" r="9.5" fill="#ecfdf5" stroke="#10b981" stroke-width="2" class="em-breath"/>
+  <circle cx="60" cy="54" r="4.5" fill="#ffffff"/>
+  <circle cx="24" cy="30" r="3" fill="#a7f3d0" class="em-float"/>
+  <circle cx="96" cy="28" r="2.6" fill="#6ee7b7" class="em-float"/>
+  <circle cx="20" cy="58" r="2.2" fill="#34d399" class="em-breath"/>
+  <circle cx="100" cy="62" r="2.5" fill="#a7f3d0" class="em-breath"/>
+  <circle cx="60" cy="96" r="3" fill="#6ee7b7"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.rank[1] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="br1_sun" cx="50%" cy="65%" r="55%">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="40%" stop-color="#ffd700"/><stop offset="75%" stop-color="#ffafbd"/><stop offset="100%" stop-color="#fb7185"/>
+    </radialGradient>
+    <linearGradient id="br1_wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#e0eafc"/><stop offset="100%" stop-color="#ffafbd"/>
+    </linearGradient>
+    <radialGradient id="br1_aura" cx="50%" cy="55%" r="50%">
+      <stop offset="0%" stop-color="#ffafbd" stop-opacity="0.75"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="62" r="56" fill="url(#br1_aura)" class="em-breath"/>
+  <path d="M12 78 H108" stroke="url(#br1_wing)" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M24 86 H96" stroke="#e0eafc" stroke-width="1.8" stroke-linecap="round" opacity="0.8"/>
+  <path d="M38 93 H82" stroke="#ffafbd" stroke-width="1.4" stroke-linecap="round" opacity="0.65"/>
+  <path d="M30 78 A30 30 0 0 1 90 78 Z" fill="url(#br1_sun)" stroke="#ffffff" stroke-width="2"/>
+  <path d="M10 56 Q28 44 42 62 L34 74 Q20 68 10 56 Z" fill="url(#br1_wing)" opacity="0.85"/>
+  <path d="M110 56 Q92 44 78 62 L86 74 Q100 68 110 56 Z" fill="url(#br1_wing)" opacity="0.85"/>
+  <line x1="60" y1="12" x2="60" y2="38" stroke="#ffd700" stroke-width="3" stroke-linecap="round" class="em-breath"/>
+  <line x1="34" y1="22" x2="46" y2="44" stroke="#ffafbd" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="86" y1="22" x2="74" y2="44" stroke="#ffafbd" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="18" y1="42" x2="35" y2="54" stroke="#e0eafc" stroke-width="2" stroke-linecap="round"/>
+  <line x1="102" y1="42" x2="85" y2="54" stroke="#e0eafc" stroke-width="2" stroke-linecap="round"/>
+  <polygon points="60,52 64,62 74,66 64,70 60,80 56,70 46,66 56,62" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.rank[2] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="br2_gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef9c3"/><stop offset="45%" stop-color="#f6d365"/><stop offset="100%" stop-color="#fda085"/>
+    </linearGradient>
+    <linearGradient id="br2_deep" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#78350f"/>
+    </linearGradient>
+    <radialGradient id="br2_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fde047" stop-opacity="0.8"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#br2_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#f6d365" stroke-width="1.3" stroke-dasharray="6 3"/>
+  <path d="M6 34 Q28 24 44 46 L36 66 Q18 58 6 34 Z" fill="url(#br2_gold)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M114 34 Q92 24 76 46 L84 66 Q102 58 114 34 Z" fill="url(#br2_gold)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M14 54 Q32 46 44 62 L38 78 Q24 72 14 54 Z" fill="url(#br2_deep)" stroke="#fde047" stroke-width="1.2"/>
+  <path d="M106 54 Q88 46 76 62 L82 78 Q96 72 106 54 Z" fill="url(#br2_deep)" stroke="#fde047" stroke-width="1.2"/>
+  <polygon points="60,14 82,42 74,94 60,108 46,94 38,42" fill="url(#br2_deep)" stroke="url(#br2_gold)" stroke-width="2.4"/>
+  <polygon points="60,24 75,45 69,88 60,98 51,88 45,45" fill="url(#br2_gold)" stroke="#ffffff" stroke-width="1.3"/>
+  <polygon points="60,40 70,58 60,76 50,58" fill="#ffffff" stroke="#f59e0b" stroke-width="1.6"/>
+  <circle cx="60" cy="58" r="4" fill="#f59e0b" class="em-breath"/>
+  <circle cx="24" cy="20" r="3" fill="#fef08a" class="em-float"/>
+  <circle cx="96" cy="20" r="3" fill="#fef08a" class="em-float"/>
+  <polygon points="60,4 63,11 70,14 63,17 60,24 57,17 50,14 57,11" fill="#ffffff"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.rank[3] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="br3_crystal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="40%" stop-color="#00f2fe"/><stop offset="100%" stop-color="#4facfe"/>
+    </linearGradient>
+    <linearGradient id="br3_core" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0369a1"/><stop offset="50%" stop-color="#0284c7"/><stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <radialGradient id="br3_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.85"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#br3_aura)" class="em-breath"/>
+  <polygon points="14,42 32,26 32,94 14,78" fill="rgba(0,242,254,0.28)" stroke="#00f2fe" stroke-width="1.6"/>
+  <polygon points="106,42 88,26 88,94 106,78" fill="rgba(0,242,254,0.28)" stroke="#00f2fe" stroke-width="1.6"/>
+  <polygon points="38,12 82,12 104,34 104,86 82,108 38,108 16,86 16,34" fill="url(#br3_core)" stroke="url(#br3_crystal)" stroke-width="2.6"/>
+  <polygon points="60,20 94,60 60,100 26,60" fill="rgba(0,242,254,0.32)" stroke="#ffffff" stroke-width="1.8"/>
+  <line x1="38" y1="12" x2="82" y2="108" stroke="#bae6fd" stroke-width="1" opacity="0.7"/>
+  <line x1="82" y1="12" x2="38" y2="108" stroke="#bae6fd" stroke-width="1" opacity="0.7"/>
+  <line x1="16" y1="34" x2="104" y2="86" stroke="#bae6fd" stroke-width="1" opacity="0.7"/>
+  <line x1="104" y1="34" x2="16" y2="86" stroke="#bae6fd" stroke-width="1" opacity="0.7"/>
+  <polygon points="60,36 78,60 60,84 42,60" fill="url(#br3_crystal)" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="60" cy="60" r="7" fill="#ffffff" class="em-breath"/>
+  <circle cx="60" cy="60" r="3" fill="#0284c7"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.rank[4] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="br4_moon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#a1c4fd"/><stop offset="100%" stop-color="#2a5298"/>
+    </linearGradient>
+    <radialGradient id="br4_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.85"/><stop offset="65%" stop-color="#1e3a8a" stop-opacity="0.4"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#br4_aura)"/>
+  <circle cx="60" cy="60" r="49" fill="none" stroke="#a1c4fd" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <circle cx="60" cy="60" r="42" fill="rgba(15,23,42,0.75)" stroke="#60a5fa" stroke-width="1.2"/>
+  <path d="M22 76 Q32 98 60 104 Q88 98 98 76" fill="none" stroke="#e0eafc" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M26 68 Q34 86 52 94" fill="none" stroke="#a1c4fd" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M94 68 Q86 86 68 94" fill="none" stroke="#a1c4fd" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M68 20 A34 34 0 1 0 92 78 A27 27 0 1 1 68 20 Z" fill="url(#br4_moon)" stroke="#ffffff" stroke-width="2"/>
+  <polygon points="80,26 83,35 92,38 83,41 80,50 77,41 68,38 77,35" fill="#ffffff" class="em-breath"/>
+  <polygon points="66,46 68,51 73,53 68,55 66,60 64,55 59,53 64,51" fill="#e0eafc" class="em-float"/>
+  <circle cx="30" cy="34" r="2.2" fill="#ffffff"/>
+  <circle cx="24" cy="56" r="1.8" fill="#a1c4fd"/>
+  <circle cx="94" cy="56" r="2" fill="#e0eafc"/>
+  <circle cx="60" cy="104" r="3.5" fill="#ffffff" stroke="#60a5fa" stroke-width="1.5"/>
+</svg>`;
+</script>
+<style>
+.em-spin120-cw { transform-origin: 60px 60px; animation: emblemSpinCW 9s linear infinite; }
+.em-spin120-ccw { transform-origin: 60px 60px; animation: emblemSpinCCW 6.5s linear infinite; }
+</style>
+
+<script>
+BigEmblems.rank[5] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="br5_arm1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00f2fe"/><stop offset="50%" stop-color="#a29bfe"/><stop offset="100%" stop-color="#764ba2"/>
+    </linearGradient>
+    <linearGradient id="br5_arm2" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd700"/><stop offset="50%" stop-color="#e056fd"/><stop offset="100%" stop-color="#4834d4"/>
+    </linearGradient>
+    <radialGradient id="br5_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#c4b5fd" stop-opacity="0.9"/><stop offset="60%" stop-color="#4c1d95" stop-opacity="0.45"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="57" fill="url(#br5_aura)"/>
+  <g class="em-spin120-cw">
+    <ellipse cx="60" cy="60" rx="54" ry="20" transform="rotate(-32 60 60)" fill="none" stroke="url(#br5_arm1)" stroke-width="3.2"/>
+    <ellipse cx="60" cy="60" rx="54" ry="20" transform="rotate(32 60 60)" fill="none" stroke="url(#br5_arm2)" stroke-width="2.8"/>
+    <circle cx="14" cy="34" r="3.6" fill="#ffd700"/>
+    <circle cx="106" cy="86" r="3.6" fill="#00f2fe"/>
+    <circle cx="104" cy="32" r="2.8" fill="#e056fd"/>
+    <circle cx="16" cy="88" r="2.8" fill="#ffffff"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <circle cx="60" cy="60" r="34" fill="none" stroke="#a29bfe" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <polygon points="60,22 64,56 98,60 64,64 60,98 56,64 22,60 56,56" fill="rgba(162,155,254,0.35)"/>
+  </g>
+  <circle cx="60" cy="60" r="14" fill="#ffffff" stroke="#764ba2" stroke-width="2.5" class="em-breath"/>
+  <circle cx="60" cy="60" r="6.5" fill="#a29bfe"/>
+  <circle cx="60" cy="60" r="2.5" fill="#ffffff"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.rank[6] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="br6_sun" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="35%" stop-color="#ffd700"/><stop offset="75%" stop-color="#ff9f43"/><stop offset="100%" stop-color="#ff4d4d"/>
+    </linearGradient>
+    <radialGradient id="br6_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffd700" stop-opacity="0.95"/><stop offset="55%" stop-color="#ff4d4d" stop-opacity="0.55"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="58" fill="url(#br6_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <polygon points="60,2 69,30 98,14 82,43 118,60 82,77 98,106 69,90 60,118 51,90 22,106 38,77 2,60 38,43 22,14 51,30" fill="url(#br6_sun)" stroke="#ffffff" stroke-width="1.4"/>
+    <circle cx="60" cy="60" r="46" fill="none" stroke="#ffd700" stroke-width="1.6" stroke-dasharray="8 4"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <polygon points="60,18 90,30 102,60 90,90 60,102 30,90 18,60 30,30" fill="rgba(255,77,77,0.35)" stroke="#ffffff" stroke-width="1.8"/>
+    <circle cx="60" cy="18" r="3" fill="#ffffff"/>
+    <circle cx="60" cy="102" r="3" fill="#ffffff"/>
+    <circle cx="18" cy="60" r="3" fill="#ffd700"/>
+    <circle cx="102" cy="60" r="3" fill="#ffd700"/>
+  </g>
+  <circle cx="60" cy="60" r="24" fill="url(#br6_sun)" stroke="#ffffff" stroke-width="2.5"/>
+  <polygon points="60,40 66,54 80,60 66,66 60,80 54,66 40,60 54,54" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.rank[7] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="br7_ring1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff007f"/><stop offset="50%" stop-color="#ffd700"/><stop offset="100%" stop-color="#00f2fe"/>
+    </linearGradient>
+    <radialGradient id="br7_hole" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#000000"/><stop offset="78%" stop-color="#05070d"/><stop offset="100%" stop-color="#be2edd"/>
+    </radialGradient>
+    <radialGradient id="br7_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff007f" stop-opacity="0.85"/><stop offset="65%" stop-color="#00f2fe" stop-opacity="0.4"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="58" fill="url(#br7_aura)"/>
+  <line x1="60" y1="2" x2="60" y2="118" stroke="#ffffff" stroke-width="2.6" opacity="0.7" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <ellipse cx="60" cy="60" rx="56" ry="20" fill="none" stroke="url(#br7_ring1)" stroke-width="3.6"/>
+    <ellipse cx="60" cy="60" rx="48" ry="15" transform="rotate(60 60 60)" fill="none" stroke="#ffd700" stroke-width="2.4"/>
+    <polygon points="60,2 65,55 118,60 65,65 60,118 55,65 2,60 55,55" fill="rgba(255,215,0,0.45)"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <ellipse cx="60" cy="60" rx="20" ry="56" fill="none" stroke="#00f2fe" stroke-width="3"/>
+    <circle cx="60" cy="4" r="3.5" fill="#ffd700"/>
+    <circle cx="60" cy="116" r="3.5" fill="#ff007f"/>
+    <circle cx="4" cy="60" r="3.5" fill="#00f2fe"/>
+    <circle cx="116" cy="60" r="3.5" fill="#ffffff"/>
+  </g>
+  <circle cx="60" cy="60" r="23" fill="url(#br7_hole)" stroke="#ffd700" stroke-width="2.8"/>
+  <circle cx="60" cy="60" r="18" fill="none" stroke="#ff007f" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <circle cx="60" cy="60" r="5.5" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["寄世蜉蝣"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp1_wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <radialGradient id="bp1_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.65"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="55" fill="url(#bp1_aura)"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 5"/>
+  <path d="M60 34 C34 12 8 28 20 60 C28 74 52 66 60 66 C68 66 92 74 100 60 C112 28 86 12 60 34 Z" fill="rgba(203,213,225,0.22)" stroke="url(#bp1_wing)" stroke-width="2"/>
+  <path d="M60 38 C40 24 22 34 30 56" fill="none" stroke="#f8fafc" stroke-width="1" opacity="0.7"/>
+  <path d="M60 38 C80 24 98 34 90 56" fill="none" stroke="#f8fafc" stroke-width="1" opacity="0.7"/>
+  <path d="M60 64 C38 68 24 88 36 98 C44 102 56 86 60 76 C64 86 76 102 84 98 C96 88 82 68 60 64 Z" fill="rgba(148,163,184,0.2)" stroke="#94a3b8" stroke-width="1.6"/>
+  <line x1="60" y1="22" x2="60" y2="104" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="60" cy="48" r="6" fill="#ffffff" stroke="#64748b" stroke-width="1.6" class="em-breath"/>
+  <circle cx="28" cy="24" r="2.4" fill="#e2e8f0" class="em-float"/>
+  <circle cx="92" cy="24" r="2.4" fill="#e2e8f0" class="em-float"/>
+  <circle cx="60" cy="18" r="2.8" fill="#ffffff"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["烟水微茫"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp2_wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#34d399"/><stop offset="50%" stop-color="#a7f3d0"/><stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <radialGradient id="bp2_mist" cx="50%" cy="38%" r="52%">
+      <stop offset="0%" stop-color="#d1fae5" stop-opacity="0.8"/><stop offset="65%" stop-color="#059669" stop-opacity="0.25"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="56" r="55" fill="url(#bp2_mist)"/>
+  <path d="M18 56 Q38 34 60 50 Q82 34 102 56" fill="rgba(16,185,129,0.22)" stroke="#6ee7b7" stroke-width="1.6"/>
+  <circle cx="60" cy="32" r="11" fill="#ecfdf5" stroke="#34d399" stroke-width="2" class="em-float"/>
+  <circle cx="60" cy="32" r="5" fill="#ffffff"/>
+  <path d="M10 62 Q35 46 60 62 T110 62" fill="none" stroke="url(#bp2_wave)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M14 75 Q37 60 60 75 T106 75" fill="none" stroke="#6ee7b7" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M22 88 Q41 75 60 88 T98 88" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round"/>
+  <path d="M34 99 Q47 90 60 99 T86 99" fill="none" stroke="#059669" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="28" cy="36" r="2.2" fill="#a7f3d0" class="em-breath"/>
+  <circle cx="92" cy="36" r="2.2" fill="#a7f3d0" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["朔风吹夜"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp3_wind" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1d4ed8"/><stop offset="50%" stop-color="#60a5fa"/><stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="bp3_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.75"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="55" fill="url(#bp3_aura)"/>
+  <path d="M12 88 C28 30 74 14 110 32 C80 36 50 56 34 96 Z" fill="url(#bp3_wind)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M24 102 C42 54 78 40 106 56 C82 60 60 76 48 106 Z" fill="#93c5fd" opacity="0.75"/>
+  <polygon points="34,20 39,33 52,38 39,43 34,56 29,43 16,38 29,33" fill="#ffffff" stroke="#60a5fa" stroke-width="1.4" class="em-breath"/>
+  <polygon points="86,74 89,82 97,85 89,88 86,96 83,88 75,85 83,82" fill="#bae6fd" class="em-float"/>
+  <circle cx="60" cy="22" r="2.5" fill="#ffffff"/>
+  <circle cx="96" cy="24" r="2" fill="#74b9ff"/>
+  <circle cx="20" cy="68" r="2.2" fill="#93c5fd"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["孤舟独钓"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp4_boat" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0284c7"/><stop offset="50%" stop-color="#00f2fe"/><stop offset="100%" stop-color="#e0f2fe"/>
+    </linearGradient>
+    <radialGradient id="bp4_aura" cx="50%" cy="45%" r="52%">
+      <stop offset="0%" stop-color="#00f2fe" stop-opacity="0.65"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="56" r="55" fill="url(#bp4_aura)"/>
+  <circle cx="34" cy="32" r="14" fill="rgba(224,242,254,0.22)" stroke="#bae6fd" stroke-width="1.3"/>
+  <path d="M12 76 Q60 104 108 76 L94 64 H26 Z" fill="url(#bp4_boat)" stroke="#ffffff" stroke-width="1.8"/>
+  <path d="M36 64 Q48 48 62 64 Z" fill="rgba(14,116,144,0.85)" stroke="#7dd3fc" stroke-width="1.4"/>
+  <path d="M58 64 L86 16 L102 44" fill="none" stroke="#f8fafc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="102,42 105,49 112,52 105,55 102,62 99,55 92,52 99,49" fill="#ffd700" stroke="#ffffff" stroke-width="1" class="em-breath"/>
+  <path d="M20 96 Q60 110 100 96" fill="none" stroke="#00f2fe" stroke-width="2" stroke-linecap="round"/>
+  <path d="M34 104 Q60 114 86 104" fill="none" stroke="#7dd3fc" stroke-width="1.4" stroke-linecap="round" opacity="0.7"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["北冥沧溟"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp5_kun" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#0984e3"/><stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <radialGradient id="bp5_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.8"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#bp5_aura)"/>
+  <path d="M16 74 C16 32 64 10 104 34 C84 48 88 70 106 82 C72 98 30 94 16 74 Z" fill="url(#bp5_kun)" stroke="#7dd3fc" stroke-width="2.2"/>
+  <path d="M44 36 Q66 16 92 26 Q72 34 62 48 Z" fill="#00f2fe" opacity="0.75"/>
+  <circle cx="44" cy="48" r="7.5" fill="#ffffff" stroke="#0284c7" stroke-width="2" class="em-breath"/>
+  <circle cx="44" cy="48" r="3.2" fill="#00f2fe"/>
+  <path d="M8 92 Q36 76 62 92 T112 92" fill="none" stroke="#00f2fe" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M18 103 Q42 90 66 103 T104 103" fill="none" stroke="#7dd3fc" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="96" cy="20" r="3" fill="#bae6fd" class="em-float"/>
+  <circle cx="24" cy="36" r="2.5" fill="#38bdf8" class="em-float"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["星汉西流"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp6_river" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6366f1"/><stop offset="50%" stop-color="#a29bfe"/><stop offset="100%" stop-color="#ffd700"/>
+    </linearGradient>
+    <radialGradient id="bp6_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#a29bfe" stop-opacity="0.85"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#bp6_aura)"/>
+  <path d="M10 98 Q56 72 110 22" fill="none" stroke="url(#bp6_river)" stroke-width="18" stroke-linecap="round" opacity="0.42"/>
+  <path d="M10 98 Q56 72 110 22" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-dasharray="6 5"/>
+  <polygon points="60,36 66,54 84,60 66,66 60,84 54,66 36,60 54,54" fill="#ffffff" stroke="#a29bfe" stroke-width="1.8" class="em-breath"/>
+  <polygon points="92,18 95,26 103,29 95,32 92,40 89,32 81,29 89,26" fill="#ffd700" class="em-float"/>
+  <polygon points="26,78 29,85 36,88 29,91 26,98 23,91 16,88 23,85" fill="#a29bfe" class="em-float"/>
+  <circle cx="44" cy="40" r="3" fill="#e0e7ff"/>
+  <circle cx="78" cy="82" r="3" fill="#fde047"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["游于太虚"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp7_void" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f5d0fe"/><stop offset="50%" stop-color="#be2edd"/><stop offset="100%" stop-color="#3b0764"/>
+    </linearGradient>
+    <radialGradient id="bp7_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#d946ef" stop-opacity="0.85"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#bp7_aura)"/>
+  <g class="em-spin120-cw">
+    <polygon points="60,4 116,60 60,116 4,60" fill="none" stroke="url(#bp7_void)" stroke-width="3.2"/>
+    <circle cx="60" cy="4" r="4" fill="#f5d0fe"/><circle cx="60" cy="116" r="4" fill="#f5d0fe"/>
+    <circle cx="4" cy="60" r="4" fill="#e879f9"/><circle cx="116" cy="60" r="4" fill="#e879f9"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <polygon points="22,22 98,22 98,98 22,98" fill="rgba(190,46,221,0.2)" stroke="#e879f9" stroke-width="2" stroke-dasharray="8 4"/>
+  </g>
+  <circle cx="60" cy="60" r="24" fill="rgba(59,7,100,0.85)" stroke="#ffffff" stroke-width="2.2"/>
+  <polygon points="60,42 66,54 78,60 66,66 60,78 54,66 42,60 54,54" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["大象无形"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp8_zen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#ff85a2"/><stop offset="100%" stop-color="#be185d"/>
+    </linearGradient>
+    <radialGradient id="bp8_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#ff85a2" stop-opacity="0.85"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#bp8_aura)"/>
+  <g class="em-spin120-cw">
+    <path d="M60 8 A52 52 0 1 1 20 92" fill="none" stroke="url(#bp8_zen)" stroke-width="6.5" stroke-linecap="round"/>
+    <circle cx="60" cy="8" r="4.5" fill="#ffffff"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <path d="M32 32 A38 38 0 1 0 88 88" fill="none" stroke="#ffffff" stroke-width="3" stroke-dasharray="10 6" stroke-linecap="round"/>
+  </g>
+  <circle cx="60" cy="60" r="18" fill="rgba(190,24,93,0.3)" stroke="#fbcfe8" stroke-width="1.6"/>
+  <circle cx="60" cy="60" r="7" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["鸿蒙未判"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp9_chaos" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#ff9f43"/><stop offset="100%" stop-color="#c2410c"/>
+    </linearGradient>
+    <radialGradient id="bp9_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#ff9f43" stop-opacity="0.9"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="57" fill="url(#bp9_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="50" fill="none" stroke="#ff9f43" stroke-width="3" stroke-dasharray="12 6"/>
+    <circle cx="60" cy="10" r="4.5" fill="#fef08a"/><circle cx="60" cy="110" r="4.5" fill="#ff9f43"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <polygon points="60,18 96,60 60,102 24,60" fill="none" stroke="#fef08a" stroke-width="2"/>
+  </g>
+  <path d="M60 14 C82 40 82 80 60 106 C38 80 38 40 60 14 Z" fill="url(#bp9_chaos)" stroke="#ffffff" stroke-width="2.2"/>
+  <path d="M60 28 C72 46 72 74 60 92 C48 74 48 46 60 28 Z" fill="#fffbeb"/>
+  <circle cx="60" cy="60" r="8" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["万物玄同"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp10_gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#ffd700"/><stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <radialGradient id="bp10_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#ffd700" stop-opacity="0.9"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="57" fill="url(#bp10_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <polygon points="60,6 108,88 12,88" fill="rgba(255,215,0,0.18)" stroke="url(#bp10_gold)" stroke-width="3"/>
+    <polygon points="60,114 108,32 12,32" fill="rgba(255,255,255,0.12)" stroke="#ffffff" stroke-width="2.6"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <circle cx="60" cy="60" r="36" fill="none" stroke="#ffd700" stroke-width="1.8" stroke-dasharray="6 4"/>
+    <circle cx="60" cy="24" r="3.5" fill="#ffffff"/>
+    <circle cx="60" cy="96" r="3.5" fill="#ffd700"/>
+  </g>
+  <circle cx="60" cy="60" r="18" fill="#090d16" stroke="#ffd700" stroke-width="2.6"/>
+  <path d="M60 44 A16 16 0 0 1 60 76 A8 8 0 0 1 60 60 A8 8 0 0 0 60 44 Z" fill="#ffd700"/>
+  <circle cx="60" cy="52" r="2.6" fill="#090d16"/>
+  <circle cx="60" cy="68" r="2.6" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["太初有道"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp11_dao" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff007f"/><stop offset="50%" stop-color="#ffd700"/><stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="bp11_aura" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#ff007f" stop-opacity="0.9"/><stop offset="60%" stop-color="#ffd700" stop-opacity="0.45"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="58" fill="url(#bp11_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <polygon points="60,2 68,36 106,18 80,48 118,60 80,72 106,102 68,84 60,118 52,84 14,102 40,72 2,60 40,48 14,18 52,36" fill="url(#bp11_dao)" opacity="0.88"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <circle cx="60" cy="60" r="42" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-dasharray="8 4"/>
+  </g>
+  <path d="M16 60 Q60 22 104 60 Q60 98 16 60 Z" fill="#05070d" stroke="#ffd700" stroke-width="3.2"/>
+  <circle cx="60" cy="60" r="15" fill="url(#bp11_dao)" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="60" cy="60" r="6" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+BigEmblems.peak["光尘"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bp12_dust" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff007f"/><stop offset="33%" stop-color="#ffd700"/><stop offset="66%" stop-color="#00f2fe"/><stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="bp12_aura" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="45%" stop-color="#00f2fe" stop-opacity="0.65"/><stop offset="75%" stop-color="#ff007f" stop-opacity="0.4"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="58" fill="url(#bp12_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <polygon points="60,2 72,42 118,60 72,78 60,118 48,78 2,60 48,42" fill="rgba(255,215,0,0.32)" stroke="url(#bp12_dust)" stroke-width="2.8"/>
+    <circle cx="60" cy="60" r="48" fill="none" stroke="url(#bp12_dust)" stroke-width="1.8" stroke-dasharray="5 3"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <polygon points="22,22 98,22 98,98 22,98" fill="none" stroke="#00f2fe" stroke-width="2.2"/>
+    <polygon points="60,10 110,60 60,110 10,60" fill="none" stroke="#ffd700" stroke-width="2"/>
+    <circle cx="60" cy="6" r="4" fill="#ffffff"/>
+    <circle cx="60" cy="114" r="4" fill="#ffd700"/>
+    <circle cx="6" cy="60" r="4" fill="#00f2fe"/>
+    <circle cx="114" cy="60" r="4" fill="#ff007f"/>
+  </g>
+  <circle cx="60" cy="60" r="16" fill="#090d16" stroke="#ffffff" stroke-width="2.6"/>
+  <circle cx="60" cy="60" r="8" fill="url(#bp12_dust)" class="em-breath"/>
+  <circle cx="60" cy="60" r="3" fill="#ffffff"/>
+</svg>`;
+
+// 立刻刷新演武大厅荣耀展示台以渲染最新大图标
+if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) {
+  BigEmblems.renderHomeShowcase();
+}
+</script>
 
 </body>
 </html>
