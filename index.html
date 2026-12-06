@@ -10501,6 +10501,136 @@ OnlinePVP.onMsg = function(msg) {
   _trackOppLockMsg(msg);
 };
 </script>
+<script>
+/* ==========================================================================
+   彻底修复：回合推进自动秒解锁 + 战报解析驱动【左我右敌】分屏揭示（零函数名猜测）
+   ========================================================================== */
+(function fixTurnLockAndSplitReveal() {
+  let trackedRnd = 1;
+  let savedMyMove = "";
+  let savedMyVault = false;
+
+  // 1. 统一控制出招面板锁定与解锁状态（支持锁定 + 下一回合完整恢复）
+  window.SyncTurnLockUI = function() {
+    const isOnlineLocked = Boolean(typeof OnlinePVP !== "undefined" && OnlinePVP.active && OnlinePVP.myTurnLock);
+    const locked = Boolean(Game.turnLocked || isOnlineLocked);
+    const area = document.getElementById("battle-actions") || document.getElementById("screen-battle");
+    if (!area) return;
+
+    area.querySelectorAll("button").forEach(btn => {
+      const txt = btn.textContent || "";
+      if (txt.includes("强制退出") || txt.includes("投降")) return;
+
+      if (locked) {
+        btn.disabled = true;
+        btn.style.opacity = "0.45";
+        btn.style.pointerEvents = "none";
+        if (txt.includes("确认回合") || txt.includes("确认出招")) {
+          btn.dataset.origText = txt;
+          btn.textContent = "🔒 已锁定出招（等待揭示结算...）";
+        }
+      } else {
+        // 下一回合自动恢复所有按钮可点击状态
+        if (txt.includes("已锁定出招")) {
+          btn.textContent = btn.dataset.origText || "⚔️ 确认回合";
+        }
+        btn.disabled = false;
+        btn.style.opacity = "1";
+        btn.style.pointerEvents = "auto";
+      }
+    });
+  };
+
+  // 2. 从最新一条战报日志中精准提取双方本回合招式名称
+  function extractMovesFromLatestLog() {
+    const logBox = document.getElementById("battle-log");
+    const firstLine = logBox ? (logBox.firstElementChild?.textContent || logBox.textContent || "") : "";
+    // 匹配常见的 【招式A】 vs 【招式B】 或双方出招格式
+    const matches = firstLine.match(/【([^】]+)】/g);
+    let myM = savedMyMove || "出招";
+    let oppM = "出招";
+    if (matches && matches.length >= 2) {
+      myM = matches[0].replace(/[【】]/g, "");
+      oppM = matches[1].replace(/[【】]/g, "");
+    } else if (matches && matches.length === 1) {
+      const m1 = matches[0].replace(/[【】]/g, "");
+      if (m1 !== myM) oppM = m1;
+    }
+    return { myM, oppM };
+  }
+
+  // 3. 拦截选招：一旦锁定禁止修改
+  if (typeof Game.pickMove === "function") {
+    const _safePickMove = Game.pickMove.bind(Game);
+    Game.pickMove = function(kind, name, vIdx) {
+      const isOnlineLocked = Boolean(typeof OnlinePVP !== "undefined" && OnlinePVP.active && OnlinePVP.myTurnLock);
+      if (this.turnLocked || isOnlineLocked) {
+        return this.toast("🔒 本回合出招已锁定，无法更改！");
+      }
+      _safePickMove(kind, name, vIdx);
+    };
+  }
+
+  // 4. 拦截确认回合：记录我方招式并立即锁死操作
+  if (typeof Game.confirmRound === "function") {
+    const _safeConfirmRound = Game.confirmRound.bind(Game);
+    Game.confirmRound = function() {
+      if (this.turnLocked) return this.toast("🔒 本回合出招已锁定，无法更改！");
+      if (!this.queuedMove) return this.toast("请先选择本回合招式！");
+
+      savedMyMove = this.queuedMove.name;
+      savedMyVault = this.queuedMove.kind === "VAULT";
+      trackedRnd = this.rnd || 1;
+      this.turnLocked = true;
+      window.SyncTurnLockUI();
+
+      _safeConfirmRound();
+      // 再次同步锁定 UI（防止原版 confirmRound 内部重绘覆盖样式）
+      window.SyncTurnLockUI();
+    };
+  }
+
+  // 5. 核心侦测器：每次 renderBattle 时检测回合是否已推进到下一回合
+  if (typeof Game.renderBattle === "function") {
+    const _safeRenderBattle = Game.renderBattle.bind(Game);
+    Game.renderBattle = function() {
+      const curRnd = this.rnd || 1;
+      // 如果回合号增加了，说明上一回合刚刚结算完毕！
+      if (curRnd > trackedRnd) {
+        trackedRnd = curRnd;
+        this.turnLocked = false;
+        if (typeof OnlinePVP !== "undefined") OnlinePVP.myTurnLock = false;
+
+        const { myM, oppM } = extractMovesFromLatestLog();
+        const mySk = DeviceProfile.getEquippedSkin(myM, savedMyVault);
+        if (typeof DualSplitReveal !== "undefined") {
+          DualSplitReveal.trigger(myM, oppM, mySk, null);
+        }
+      }
+
+      _safeRenderBattle();
+      window.SyncTurnLockUI();
+    };
+  }
+
+  // 6. 终局最后一击同样自动解锁并触发最后一回合揭示
+  if (typeof Game.endMatch === "function") {
+    const _safeEndMatch = Game.endMatch.bind(Game);
+    Game.endMatch = function(p1Won, lastMsg) {
+      if (this.turnLocked) {
+        this.turnLocked = false;
+        const { myM, oppM } = extractMovesFromLatestLog();
+        const mySk = DeviceProfile.getEquippedSkin(myM, savedMyVault);
+        if (typeof DualSplitReveal !== "undefined") {
+          DualSplitReveal.trigger(myM, oppM, mySk, null);
+        }
+      }
+      trackedRnd = 1;
+      _safeEndMatch(p1Won, lastMsg);
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
