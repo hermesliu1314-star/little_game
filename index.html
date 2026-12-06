@@ -10631,6 +10631,161 @@ OnlinePVP.onMsg = function(msg) {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   联机回合推进卡死根除补丁：出招指令每秒心跳重发 + 房主必达结算 + 双端同步分屏揭示
+   ========================================================================== */
+(function fixOnlineTurnDeadlockAndReveal() {
+  let lockHeartbeat = null;
+  let lastResolvedRnd = 0;
+
+  // 1. 强化联机出招锁定：点击确认出招后，每秒重发一次 TURN_LOCK 直到收到本回合结算结果，绝不丢包卡死！
+  const _origConfirmRound = Game.confirmRound.bind(Game);
+  Game.confirmRound = function() {
+    if (this.turnLocked) return this.toast("🔒 本回合出招已锁定，无法更改！");
+    if (!this.queuedMove) return this.toast("请先选择本回合招式！");
+
+    const curRnd = this.rnd || 1;
+    const movePayload = {
+      type: "TURN_LOCK_V2",
+      rnd: curRnd,
+      role: OnlinePVP.isHost ? "host" : "client",
+      move: JSON.parse(JSON.stringify(this.queuedMove)),
+      wantSpec: Boolean(this.wantSpec),
+      wantUlt: Boolean(this.wantUlt)
+    };
+
+    // 保存本回合我方指令供揭示横幅使用
+    OnlinePVP._myMoveThisTurn = movePayload;
+
+    _origConfirmRound();
+
+    if (OnlinePVP && OnlinePVP.active) {
+      this.turnLocked = true;
+      OnlinePVP.myTurnLock = true;
+      if (typeof window.SyncTurnLockUI === "function") window.SyncTurnLockUI();
+
+      // 房主记录自己的出招
+      if (OnlinePVP.isHost) {
+        OnlinePVP._hostTurnData = movePayload;
+        OnlinePVP.tryHostResolveTurnV2();
+      }
+
+      // 每 900ms 持续发送出招锁定包，直到进入下一回合才停止，彻底杜绝 MQTT 丢包卡死！
+      clearInterval(lockHeartbeat);
+      OnlinePVP.send(movePayload);
+      lockHeartbeat = setInterval(() => {
+        if (!OnlinePVP.active || (Game.rnd || 1) > curRnd || !Game.turnLocked) {
+          clearInterval(lockHeartbeat);
+          return;
+        }
+        OnlinePVP.send(movePayload);
+      }, 900);
+    }
+  };
+
+  // 2. 房主双端齐备必达结算引擎
+  OnlinePVP.tryHostResolveTurnV2 = function() {
+    if (!this.isHost || !this._hostTurnData || !this._clientTurnData) return;
+    const curRnd = Game.rnd || 1;
+    if (this._hostTurnData.rnd !== curRnd || this._clientTurnData.rnd !== curRnd) return;
+    if (lastResolvedRnd === curRnd) return;
+    lastResolvedRnd = curRnd;
+
+    const hData = this._hostTurnData;
+    const cData = this._clientTurnData;
+    this._hostTurnData = null;
+    this._clientTurnData = null;
+    clearInterval(lockHeartbeat);
+
+    // 同步给原版联机结算参数并触发回合演算
+    this.oppMove = cData.move;
+    this.oppWantSpec = cData.wantSpec;
+    this.oppWantUlt = cData.wantUlt;
+
+    if (typeof this.resolveOnlineTurn === "function") {
+      this.resolveOnlineTurn();
+    } else if (typeof Game.resolveTurn === "function") {
+      Game.resolveTurn(hData.move, cData.move);
+    }
+
+    // 广播本回合完整结算快照给挑战者（iPad），附带双方本回合招式名用于触发分屏揭示！
+    const syncPacket = {
+      type: "TURN_SYNC_V2",
+      nextRnd: Game.rnd || (curRnd + 1),
+      hostMoveName: hData.move.name,
+      clientMoveName: cData.move.name,
+      p1: JSON.parse(JSON.stringify(Game.p1)),
+      p2: JSON.parse(JSON.stringify(Game.p2)),
+      logHtml: document.getElementById("battle-log")?.innerHTML || ""
+    };
+
+    // 连续发送 2 次确保 iPad 必达
+    this.send(syncPacket);
+    setTimeout(() => this.send(syncPacket), 350);
+
+    // 房主本地立刻解锁并触发【左我右敌】半屏交锋揭示！
+    Game.turnLocked = false;
+    this.myTurnLock = false;
+    const mySk = DeviceProfile.getEquippedSkin(hData.move.name, hData.move.kind === "VAULT");
+    if (typeof DualSplitReveal !== "undefined") {
+      DualSplitReveal.trigger(hData.move.name, cData.move.name, mySk, null);
+    }
+    Game.renderBattle();
+  };
+
+  // 3. 监听联机出招与回合同步包
+  const _v2OnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+  OnlinePVP.onMsg = function(msg) {
+    if (!msg || !msg.type) return;
+
+    // 房主收到挑战者出招
+    if (msg.type === "TURN_LOCK_V2" && this.isHost) {
+      if (msg.rnd === (Game.rnd || 1)) {
+        this._clientTurnData = msg;
+        this.tryHostResolveTurnV2();
+      }
+      return;
+    }
+
+    // 挑战者（iPad）收到房主发来的回合结算快照：镜像翻转 p1/p2，确保自己永远在左、对手在右！
+    if (msg.type === "TURN_SYNC_V2" && !this.isHost) {
+      if (lastResolvedRnd === msg.nextRnd) return;
+      lastResolvedRnd = msg.nextRnd;
+      clearInterval(lockHeartbeat);
+
+      Game.rnd = msg.nextRnd;
+      // 镜像映射：对挑战者而言，msg.p2 是自己(p1)，msg.p1 是房主(p2)
+      if (msg.p2) Game.p1 = msg.p2;
+      if (msg.p1) Game.p2 = msg.p1;
+
+      const logBox = document.getElementById("battle-log");
+      if (logBox && msg.logHtml) logBox.innerHTML = msg.logHtml;
+
+      Game.turnLocked = false;
+      this.myTurnLock = false;
+
+      // 挑战者屏幕同样【左我右敌】：左边显示 clientMoveName，右边显示 hostMoveName！
+      const mySk = DeviceProfile.getEquippedSkin(msg.clientMoveName, false);
+      if (typeof DualSplitReveal !== "undefined") {
+        DualSplitReveal.trigger(msg.clientMoveName, msg.hostMoveName, mySk, null);
+      }
+
+      Game.renderBattle();
+      if (typeof window.SyncTurnLockUI === "function") window.SyncTurnLockUI();
+
+      // 检查是否分出胜负
+      if (Game.p1.hp <= 0 || Game.p2.hp <= 0) {
+        const iWon = Game.p2.hp <= 0 && Game.p1.hp > 0;
+        Game.endMatch(iWon, iWon ? "🏆 击败对手，赢得胜利！" : "💀 败下阵来，再接再厉！");
+      }
+      return;
+    }
+
+    _v2OnMsg(msg);
+  };
+})();
+</script>
 
 </body>
 </html>
