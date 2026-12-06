@@ -9883,6 +9883,153 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   双栏征召完美镜像同步补丁：房主唯一发牌 + 挑战者严格接收同一套卡池 + 双向实时高亮同步
+   ========================================================================== */
+(function syncMirrorDualDraftPools() {
+  function drawExclusive3(fullPool, isClient) {
+    const sub = fullPool.filter((_, idx) => (idx % 2 === (isClient ? 1 : 0)));
+    const arr = sub.length >= 3 ? sub : fullPool.slice();
+    const buf = new Uint32Array(arr.length);
+    window.crypto.getRandomValues(buf);
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = buf[i] % (i + 1);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr.slice(0, 3);
+  }
+
+  let poolBroadcastTimer = null;
+
+  // 1. 覆盖 RenderDualDraftUI：房主发牌并持续广播；挑战者严格等待房主的同一套卡池，绝不本地乱随机
+  window.RenderDualDraftUI = function() {
+    const ds = Game.draftState;
+    const draftScreen = document.getElementById("screen-draft");
+    if (!ds || !ds.isOnline || !draftScreen) return;
+    const container = document.getElementById("draft-body") || draftScreen.querySelector(".grid-cards") || draftScreen;
+    if (!container) return;
+
+    const isClient = Boolean(OnlinePVP && OnlinePVP.role === "client" && !OnlinePVP.isHost);
+
+    // 房主生成唯一双池，并每秒同步广播直到挑战者确认收到
+    if (!isClient && !ds._hostPoolGenerated) {
+      ds._hostPoolGenerated = true;
+      const hostPool = {
+        d: drawExclusive3(DESTINIES, false),
+        s: drawExclusive3(SPEC_POOL, false),
+        u: drawExclusive3(ULT_POOL, false)
+      };
+      const clientPool = {
+        d: drawExclusive3(DESTINIES, true),
+        s: drawExclusive3(SPEC_POOL, true),
+        u: drawExclusive3(ULT_POOL, true)
+      };
+      ds.myPool = hostPool;
+      ds.oppPool = clientPool;
+      ds.chosen = { d: hostPool.d[0], s: hostPool.s[0], u: hostPool.u[0] };
+      ds.oppChosen = { d: clientPool.d[0], s: clientPool.s[0], u: clientPool.u[0] };
+      ds.oppLocked = false;
+
+      clearInterval(poolBroadcastTimer);
+      const sendPools = () => {
+        if (!document.getElementById("screen-draft")?.classList.contains("active")) {
+          clearInterval(poolBroadcastTimer);
+          return;
+        }
+        OnlinePVP.send({ type: "DUAL_POOLS_MIRROR", hostPool, clientPool, hostChosen: ds.chosen });
+      };
+      sendPools();
+      poolBroadcastTimer = setInterval(sendPools, 1000);
+    }
+
+    // 挑战者尚未收到房主发来的统一卡池时，显示等待同步提示（绝不本地乱随机）
+    if (isClient && !ds._clientReceivedPool) {
+      container.innerHTML = `<div class="glass-panel" style="padding:36px;text-align:center;border:1.5px solid #00f2fe;">
+        <h3 style="color:#00f2fe;">🌐 正在与房主同步命运征召卡池...</h3>
+        <p style="color:#94a3b8;margin-top:8px;">请稍候，马上呈现双方对称征召面板</p>
+      </div>`;
+      OnlinePVP.send({ type: "REQUEST_DUAL_POOLS" });
+      return;
+    }
+
+    const renderRow = (title, list, selectedObj, cat, interactive) => `
+      <div style="margin-bottom:8px;">
+        <div style="font-size:12px;font-weight:900;color:${interactive ? "#00f2fe" : "#ff85a2"};margin-bottom:4px;">${title}</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+          ${list.map((item, i) => {
+            const isSel = selectedObj && selectedObj.name === item.name;
+            const bCol = isSel ? (interactive ? "#ffd700" : "#ff4757") : "#334155";
+            return `<div class="card-3d ${isSel ? "selected" : ""}"
+              style="--c-col:${bCol};min-height:74px;padding:8px;cursor:${interactive ? "pointer" : "default"};opacity:${interactive ? 1 : 0.92};"
+              ${interactive ? `onclick="DualDraftPick('${cat}', ${i})"` : ""}>
+              <div class="card-head" style="font-size:13px;">
+                <span style="color:${isSel ? bCol : "#f1f5f9"};">${item.name}</span>
+                ${isSel ? `<span class="badge-rt" style="--b-col:${bCol};">${interactive ? "✔ 我方已选" : "👁 对手选中"}</span>` : ""}
+              </div>
+              <div class="card-desc" style="font-size:11px;margin:3px 0 0;">${item.desc || ""}</div>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+
+    container.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:12px;width:100%;">
+        <div class="glass-panel" style="padding:12px;border:1.5px solid #00f2fe;">
+          <h3 style="color:#00f2fe;margin-bottom:8px;">🔵 我方命格与双天赋（点击实时切换，对方同步可见）</h3>
+          ${renderRow("1. 核心命格", ds.myPool.d, ds.chosen.d, "d", true)}
+          ${renderRow("2. 特殊天赋", ds.myPool.s, ds.chosen.s, "s", true)}
+          ${renderRow("3. 终结奥义", ds.myPool.u, ds.chosen.u, "u", true)}
+        </div>
+
+        <div class="glass-panel" style="padding:12px;border:1.5px solid #ff7675;background:rgba(20,10,18,0.85);">
+          <h3 style="color:#ff7675;margin-bottom:8px;">
+            🔴 对手实时公开卡池与选择进度 ${ds.oppLocked ? "（✔ 对手已锁定确认！）" : "（⏳ 对手正在挑选...）"}
+          </h3>
+          ${renderRow("对手命格池", ds.oppPool.d, ds.oppChosen?.d, "d", false)}
+          ${renderRow("对手特殊天赋池", ds.oppPool.s, ds.oppChosen?.s, "s", false)}
+          ${renderRow("对手终结奥义池", ds.oppPool.u, ds.oppChosen?.u, "u", false)}
+        </div>
+      </div>`;
+  };
+
+  // 2. 挂钩消息处理，完成双端卡池镜像对齐与点选高亮同步
+  if (typeof OnlinePVP !== "undefined" && typeof OnlinePVP.onMsg === "function") {
+    const _mirrorOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+    OnlinePVP.onMsg = function(msg) {
+      if (msg && msg.type === "REQUEST_DUAL_POOLS" && this.isHost && Game.draftState?.myPool) {
+        this.send({
+          type: "DUAL_POOLS_MIRROR",
+          hostPool: Game.draftState.myPool,
+          clientPool: Game.draftState.oppPool,
+          hostChosen: Game.draftState.chosen
+        });
+        return;
+      }
+      if (msg && msg.type === "DUAL_POOLS_MIRROR" && !this.isHost && Game.draftState) {
+        if (!Game.draftState._clientReceivedPool) {
+          Game.draftState._clientReceivedPool = true;
+          Game.draftState.myPool = msg.clientPool;
+          Game.draftState.oppPool = msg.hostPool;
+          Game.draftState.chosen = { d: msg.clientPool.d[0], s: msg.clientPool.s[0], u: msg.clientPool.u[0] };
+          Game.draftState.oppChosen = msg.hostChosen || { d: msg.hostPool.d[0], s: msg.hostPool.s[0], u: msg.hostPool.u[0] };
+          this.send({ type: "DRAFT_LIVE_PICK", chosen: Game.draftState.chosen, locked: false });
+          window.RenderDualDraftUI();
+        }
+        return;
+      }
+      if (msg && msg.type === "DRAFT_LIVE_PICK" && Game.draftState) {
+        if (this.isHost) clearInterval(poolBroadcastTimer); // 收到挑战者反馈即停止广播
+        Game.draftState.oppChosen = msg.chosen;
+        if (msg.locked) Game.draftState.oppLocked = true;
+        window.RenderDualDraftUI();
+        return;
+      }
+      _mirrorOnMsg(msg);
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
