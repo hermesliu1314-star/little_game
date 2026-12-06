@@ -8684,6 +8684,428 @@ window.addEventListener("DOMContentLoaded", () => {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   1. 优化评分引擎（支持败方拿 SSS）+ 排位积分 0/100 进位 + 加分卡/保护卡
+   ========================================================================== */
+RatingEngine.evaluate = function(isVictory, p1, p2, rnd, directKillUsed) {
+  // 综合实战质量评定（胜负占基础分，但高输出、低受击、长回合缠斗在失败时同样可冲击 S / SS / SSS）
+  let pts = isVictory ? 40 : 28;
+  const dmgOut = Number(p2.dmgTaken || 0);
+  const dmgIn = Number(p1.dmgTaken || 0);
+
+  pts += Math.min(36, dmgOut * 11);                // 有效伤害输出权重大幅提升（最高+36）
+  pts -= Math.max(0, (dmgIn - 1) * 5);             // 受击扣分温和化（1点内不扣）
+  if (p1.hp === p1.maxHp && isVictory) pts += 14;  // 无伤完美压制奖励
+  if (isVictory && rnd <= 5) pts += 10;            // 速战速决奖励
+  if (!isVictory && rnd >= 6) pts += Math.min(18, (rnd - 4) * 3); // 惜败顽强缠斗韧性加分
+  if (directKillUsed && isVictory) pts += 8;       // 终结一击收割奖励
+
+  // 移除“必须胜利才能拿 S/SS/SSS”的硬门槛，允许惜败高光局拿下 SSS
+  let idx = 0; // C (15)
+  if (pts >= 88) idx = 5;       // SSS
+  else if (pts >= 76) idx = 4;  // SS
+  else if (pts >= 64) idx = 3;  // S
+  else if (pts >= 48) idx = 2;  // A
+  else if (pts >= 32) idx = 1;  // B
+
+  return Object.assign({ rawPoints: Math.max(0, Math.round(pts)) }, this.TIERS[idx]);
+};
+
+const RankPointSystem = {
+  GRADE_BONUS: { SSS: 300, SS: 200, S: 100, A: 25, B: 0, C: 0 },
+
+  ensureData() {
+    const d = DeviceProfile.data;
+    if (d.rankPoints === undefined) d.rankPoints = 0; // 当前段位进度条积分 (0 ~ 99)
+    if (!d.bag) d.bag = {};
+    if (d.bag.rank_bonus_card === undefined) d.bag.rank_bonus_card = 0;
+    if (d.bag.rank_protect_card === undefined) d.bag.rank_protect_card = 0;
+    return d;
+  },
+
+  getPoints() {
+    return Math.max(0, Math.min(99, Math.floor(this.ensureData().rankPoints)));
+  },
+
+  // 结算单局排位积分变动、自动消耗加分卡/保护卡，并返回逐步分项明细供全屏充能动画播放
+  settleRankedMatch(isVictory, grade) {
+    const d = this.ensureData();
+    const startStars = Math.max(0, Math.floor(d.rankStars || 0));
+    const startPts = this.getPoints();
+    const steps = [];
+
+    // 1. 胜负基础分
+    if (isVictory) {
+      steps.push({ label: "排位胜利", delta: 100, col: "#2ecc71" });
+      // 胜利自动消耗 1 张加分卡
+      if ((d.bag.rank_bonus_card || 0) > 0) {
+        d.bag.rank_bonus_card -= 1;
+        steps.push({ label: "🎫 排位加分卡生效", delta: 50, col: "#ffd700" });
+      }
+    } else {
+      // 失败自动消耗 1 张保护卡抵消 -100 战败扣分
+      if ((d.bag.rank_protect_card || 0) > 0) {
+        d.bag.rank_protect_card -= 1;
+        steps.push({ label: "🛡️ 排位保护卡抵消战败", delta: 0, col: "#00f2fe" });
+      } else {
+        steps.push({ label: "排位战败", delta: -100, col: "#ff4757" });
+      }
+    }
+
+    // 2. 评分奖励分（独立分项显示，绝不合并）
+    const gBonus = this.GRADE_BONUS[grade] || 0;
+    if (gBonus > 0) {
+      steps.push({ label: `对局评分 ${grade}`, delta: gBonus, col: "#a29bfe" });
+    }
+
+    // 3. 计算最终总积分与星数进位/降星
+    const totalDelta = steps.reduce((s, it) => s + it.delta, 0);
+    let rawTotal = startStars * 100 + startPts + totalDelta;
+    if (rawTotal < 0) rawTotal = 0;
+
+    const endStars = Math.floor(rawTotal / 100);
+    const endPts = rawTotal % 100;
+
+    d.rankStars = endStars;
+    d.rankPoints = endPts;
+    DeviceProfile.save();
+
+    return { startStars, startPts, endStars, endPts, steps, totalDelta };
+  }
+};
+
+// 在【🛒 秘宝商城】自动注入【🎫 排位加分卡】与【🛡️ 排位保护卡】（金币购买）
+if (typeof SHOP_ITEMS !== "undefined") {
+  if (!SHOP_ITEMS.find(x => x.id === "rank_bonus_card")) {
+    SHOP_ITEMS.push(
+      { id: "rank_bonus_card", name: "🎫 排位加分卡", cat: "竞技道具", cur: "gold", price: 350, desc: "排位赛获胜时自动消耗1张，额外获得 +50 排位积分（加速升星）！" },
+      { id: "rank_protect_card", name: "🛡️ 排位保护卡", cat: "竞技道具", cur: "gold", price: 450, desc: "排位赛战败时自动消耗1张，完全抵消 -100 战败积分扣除（保留本局评分奖励分）！" }
+    );
+  }
+}
+
+// 在演武大厅排位大图标下方实时展示 0/100 排位积分条
+const _rpRenderShowcase = BigEmblems.renderHomeShowcase.bind(BigEmblems);
+BigEmblems.renderHomeShowcase = function() {
+  _rpRenderShowcase();
+  if (this.page === 0) {
+    const stage = document.querySelector("#menu-profile-bar .hero-stage");
+    const pts = RankPointSystem.getPoints();
+    const d = RankPointSystem.ensureData();
+    if (stage && !stage.innerHTML.includes("rp-home-bar")) {
+      stage.insertAdjacentHTML("beforeend", `
+        <div id="rp-home-bar" style="margin-top:6px;width:min(240px,85%);">
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:#cbd5e1;margin-bottom:2px;">
+            <span>升星积分：<b style="color:#ffd700;">${pts} / 100</b></span>
+            <span>🎫×${d.bag.rank_bonus_card || 0} &nbsp;🛡️×${d.bag.rank_protect_card || 0}</span>
+          </div>
+          <div style="width:100%;height:7px;background:#0f172a;border-radius:4px;overflow:hidden;border:1px solid rgba(255,215,0,0.35);">
+            <div style="height:100%;width:${pts}%;background:linear-gradient(90deg,#00f2fe,#ffd700);"></div>
+          </div>
+        </div>`);
+    }
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 巅峰对决 Elo 平衡加减分（+25 / -30 封顶）& 巅峰能量获取与分段抵扣系统
+   ========================================================================== */
+const PeakEnergySystem = {
+  ENERGY_GAIN: { SSS: 15, SS: 10, S: 5, A: 3, B: 1, C: 0 },
+
+  ensureData() {
+    const d = DeviceProfile.data;
+    if (d.peakPoints === undefined) d.peakPoints = 0;
+    if (d.peakEnergy === undefined) d.peakEnergy = 0;
+    return d;
+  },
+
+  getEnergy() {
+    return Math.max(0, Math.floor(this.ensureData().peakEnergy));
+  },
+
+  // 计算 2001+ 分段每抵扣 1 分巅峰分所需的巅峰能量数（2000分前为1点，2001起每500分+1）
+  getEnergyCostPerPoint(peakPts) {
+    if (peakPts <= 2000) return 1;
+    return 1 + Math.ceil((peakPts - 2000) / 500);
+  },
+
+  // 类似国际象棋 Elo 的纯水平平衡基础分计算（无固定K值，最高 +25 分，最低 -30 分）
+  calcBalancedEloDelta(isVictory, myPeak, oppPeak) {
+    const diff = (oppPeak - myPeak) / 400;
+    const expectedWin = 1 / (1 + Math.pow(10, diff)); // 双方均势时 = 0.5
+    if (isVictory) {
+      // 均势赢 +16 分，大跨分战胜强敌最高 +25 分，碾压弱旅保底 +5 分
+      const raw = Math.round(16 + (1 - expectedWin) * 18 - expectedWin * 4);
+      return Math.max(5, Math.min(25, raw));
+    } else {
+      // 均势输 -16 分，爆冷输给低分玩家最高 -30 分，惜败强敌保底 -6 分
+      const raw = Math.round(16 + expectedWin * 24 - (1 - expectedWin) * 6);
+      return -Math.max(6, Math.min(30, raw));
+    }
+  },
+
+  // 单局巅峰对决完整结算（Elo基础分 -> 巅峰能量增幅/抵扣 -> 本局高评分获得新能量）
+  settlePeakMatch(isVictory, oppPeakPts, grade) {
+    const d = this.ensureData();
+    const startPeak = Math.max(0, Math.floor(d.peakPoints || 0));
+    const startEnergy = this.getEnergy();
+    const oppPeak = Math.max(0, Math.floor(oppPeakPts || startPeak));
+
+    const baseDelta = this.calcBalancedEloDelta(isVictory, startPeak, oppPeak);
+    const steps = [{
+      label: isVictory ? `巅峰胜利（对手 ${oppPeak}分）` : `巅峰战败（对手 ${oppPeak}分）`,
+      delta: baseDelta,
+      col: isVictory ? "#2ecc71" : "#ff4757"
+    }];
+
+    let energySpent = 0;
+
+    if (isVictory) {
+      // 1500分及以前：消耗等量巅峰能量增加获得的巅峰对决分（上限翻倍）
+      if (startPeak <= 1500 && startEnergy > 0 && baseDelta > 0) {
+        const extra = Math.min(startEnergy, baseDelta);
+        energySpent = extra;
+        steps.push({ label: `⚡ 巅峰能量增幅（消耗 ${extra} 能量）`, delta: extra, col: "#ffd700" });
+      }
+    } else {
+      // 战败抵扣减分：1500前等额抵扣；1501-2000等额抵扣；2001+每500分所需能量+1
+      const lossPts = Math.abs(baseDelta);
+      if (startEnergy > 0 && lossPts > 0) {
+        const costPerPt = this.getEnergyCostPerPoint(startPeak);
+        const maxMitigate = Math.floor(startEnergy / costPerPt);
+        const mitigated = Math.min(lossPts, maxMitigate);
+        if (mitigated > 0) {
+          energySpent = mitigated * costPerPt;
+          steps.push({
+            label: `⚡ 巅峰能量抵扣减分（${costPerPt}:1 消耗 ${energySpent} 能量）`,
+            delta: mitigated,
+            col: "#00f2fe"
+          });
+        }
+      }
+    }
+
+    // 本局高评分获得新巅峰能量
+    const gainedEnergy = this.ENERGY_GAIN[grade] || 0;
+    const totalDelta = steps.reduce((s, it) => s + it.delta, 0);
+    const endPeak = Math.max(0, startPeak + totalDelta);
+    const endEnergy = Math.max(0, startEnergy - energySpent + gainedEnergy);
+
+    d.peakPoints = endPeak;
+    d.peakEnergy = endEnergy;
+    DeviceProfile.save();
+
+    return {
+      startPeak, endPeak, startEnergy, endEnergy,
+      energySpent, gainedEnergy, grade, steps, totalDelta
+    };
+  }
+};
+
+// 在演武大厅巅峰大图标下方同步显示当前巅峰积分与巅峰能量储量
+const _pkEnergyShowcase = BigEmblems.renderHomeShowcase.bind(BigEmblems);
+BigEmblems.renderHomeShowcase = function() {
+  _pkEnergyShowcase();
+  if (this.page === 1 && RankConfig.isPeakUnlocked(DeviceProfile.data?.rankStars || 0)) {
+    const stage = document.querySelector("#menu-profile-bar .hero-stage");
+    const en = PeakEnergySystem.getEnergy();
+    const cost = PeakEnergySystem.getEnergyCostPerPoint(DeviceProfile.data?.peakPoints || 0);
+    if (stage && !stage.innerHTML.includes("pk-energy-tag")) {
+      stage.insertAdjacentHTML("beforeend", `
+        <div id="pk-energy-tag" style="margin-top:4px;font-size:12px;color:#00f2fe;font-weight:800;">
+          ⚡ 巅峰能量：<b style="color:#ffd700;">${en}</b> 点（当前抵扣比例 ${cost}:1）
+        </div>`);
+    }
+  }
+};
+</script>
+<style>
+#rank-charge-overlay {
+  position: fixed; inset: 0; z-index: 12000;
+  background: radial-gradient(circle at 50% 45%, rgba(18, 28, 52, 0.97), rgba(4, 7, 15, 0.99));
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 20px; text-align: center; backdrop-filter: blur(16px);
+}
+.rc-step-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 16px; border-radius: 999px; font-size: 15px; font-weight: 900;
+  background: rgba(15, 23, 42, 0.9); border: 1.5px solid var(--st-col, #ffd700);
+  color: var(--st-col, #ffd700); box-shadow: 0 0 16px rgba(0,0,0,0.6);
+  animation: rcPopIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes rcPopIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.85); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes starSocketJump {
+  0% { transform: translateY(-90px) scale(2.4) rotate(-35deg); opacity: 0; filter: drop-shadow(0 0 24px #ffffff); }
+  65% { transform: translateY(6px) scale(0.92) rotate(6deg); opacity: 1; }
+  85% { transform: translateY(-3px) scale(1.12) rotate(-2deg); }
+  100% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; filter: drop-shadow(0 0 10px #ffd700); }
+}
+.star-socket-fly { animation: starSocketJump 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+</style>
+
+<script>
+const PostMatchArenaAnim = {
+  playRankedSequence(res, ratingGrade, onDone) {
+    MatchGuard.setLock(true);
+    let ov = document.getElementById("rank-charge-overlay");
+    if (!ov) { ov = document.createElement("div"); ov.id = "rank-charge-overlay"; document.body.appendChild(ov); }
+
+    const startRk = RankConfig.parseRank(res.startStars);
+    ov.innerHTML = `
+      <div style="font-size:13px;letter-spacing:3px;color:#94a3b8;font-weight:800;">🏆 竞技排位赛 · 荣耀积分结算</div>
+      <div id="rc-rank-title" style="font-size:24px;font-weight:900;color:#ffd700;margin:6px 0 10px;">${startRk.fullTitle}</div>
+      <div id="rc-star-sockets" style="display:flex;gap:12px;justify-content:center;align-items:center;min-height:46px;margin-bottom:14px;"></div>
+      <div id="rc-steps-row" style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;min-height:40px;margin-bottom:14px;"></div>
+      <div style="width:min(440px, 90vw);padding:14px 16px;border-radius:14px;background:rgba(15,23,42,0.88);border:1.5px solid rgba(255,215,0,0.45);">
+        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px;">
+          <span style="color:#cbd5e1;">排位升星能量槽</span>
+          <b id="rc-bar-num" style="color:#ffd700;font-size:16px;">${res.startPts} / 100</b>
+        </div>
+        <div style="width:100%;height:16px;background:#050811;border-radius:999px;overflow:hidden;border:1px solid #334155;">
+          <div id="rc-bar-fill" style="height:100%;width:${res.startPts}%;background:linear-gradient(90deg,#00f2fe,#ffd700,#ff007f);transition:width 0.55s cubic-bezier(0.22,1,0.36,1);box-shadow:0 0 14px #ffd700;"></div>
+        </div>
+      </div>
+      <button id="rc-confirm-btn" class="btn btn-gold" disabled style="margin-top:22px;opacity:0.35;min-width:180px;">⏳ 积分充能结算中...</button>
+    `;
+
+    const renderSockets = (starsCount, animateNewIdx = -1) => {
+      const rk = RankConfig.parseRank(starsCount);
+      const box = document.getElementById("rc-star-sockets");
+      if (!box) return;
+      if (rk.stage !== "BASE") { box.innerHTML = `<span style="font-size:22px;font-weight:900;color:#ffd700;">★ × ${rk.stars}</span>`; return; }
+      let html = "";
+      for (let i = 0; i < rk.maxStars; i++) {
+        const lit = i < rk.stars;
+        const fly = i === animateNewIdx ? "star-socket-fly" : "";
+        html += `<div style="width:38px;height:38px;border-radius:50%;background:rgba(30,41,59,0.85);border:2px dashed #475569;display:flex;align-items:center;justify-content:center;">
+          ${lit ? `<svg class="${fly}" width="30" height="30" viewBox="0 0 24 24"><polygon points="12,1.5 15.1,8.2 22.5,9.1 17,14.1 18.4,21.5 12,17.8 5.6,21.5 7,14.1 1.5,9.1 8.9,8.2" fill="#ffd700" stroke="#ffffff" stroke-width="1.5"/></svg>`
+               : `<svg width="24" height="24" viewBox="0 0 24 24" opacity="0.28"><polygon points="12,1.5 15.1,8.2 22.5,9.1 17,14.1 18.4,21.5 12,17.8 5.6,21.5 7,14.1 1.5,9.1 8.9,8.2" fill="#64748b"/></svg>`}
+        </div>`;
+      }
+      box.innerHTML = html;
+    };
+
+    renderSockets(res.startStars, -1);
+    let curStars = res.startStars, curPts = res.startPts, delay = 450;
+    const stepsRow = document.getElementById("rc-steps-row"), barFill = document.getElementById("rc-bar-fill"), barNum = document.getElementById("rc-bar-num"), titleEl = document.getElementById("rc-rank-title");
+
+    res.steps.forEach((st) => {
+      setTimeout(() => {
+        const sign = st.delta > 0 ? `+${st.delta}` : `${st.delta}`;
+        stepsRow.insertAdjacentHTML("beforeend", `<span class="rc-step-pill" style="--st-col:${st.col};">${st.label} <b>${sign}</b></span>`);
+        try { AudioFX.play(st.delta >= 0 ? "fuse" : "hit"); } catch (e) {}
+        let raw = Math.max(0, curStars * 100 + curPts + st.delta);
+        const nextStars = Math.floor(raw / 100), nextPts = raw % 100;
+
+        if (nextStars > curStars) {
+          barFill.style.width = "100%"; barNum.textContent = "100 / 100 (升星!)";
+          setTimeout(() => {
+            curStars = nextStars; curPts = nextPts;
+            const newRk = RankConfig.parseRank(curStars);
+            titleEl.textContent = newRk.fullTitle; renderSockets(curStars, newRk.stars - 1);
+            try { AudioFX.play("win"); } catch (e) {}
+            barFill.style.transition = "none"; barFill.style.width = "0%";
+            requestAnimationFrame(() => { barFill.style.transition = "width 0.45s ease"; barFill.style.width = `${curPts}%`; barNum.textContent = `${curPts} / 100`; });
+          }, 420);
+        } else {
+          curStars = nextStars; curPts = nextPts;
+          titleEl.textContent = RankConfig.parseRank(curStars).fullTitle; renderSockets(curStars, -1);
+          barFill.style.width = `${curPts}%`; barNum.textContent = `${curPts} / 100`;
+        }
+      }, delay);
+      delay += 850;
+    });
+
+    setTimeout(() => {
+      const btn = document.getElementById("rc-confirm-btn");
+      if (btn) {
+        btn.disabled = false; btn.style.opacity = "1"; btn.textContent = "✔ 确认结算并返回演武大厅";
+        btn.onclick = () => { ov.remove(); MatchGuard.setLock(false); if (onDone) onDone(); };
+      }
+    }, delay + 300);
+  }
+};
+</script>
+<script>
+PostMatchArenaAnim.playPeakSequence = function(res, onDone) {
+  MatchGuard.setLock(true);
+  let ov = document.getElementById("rank-charge-overlay");
+  if (!ov) { ov = document.createElement("div"); ov.id = "rank-charge-overlay"; document.body.appendChild(ov); }
+  const endPk = RankConfig.parsePeak(res.endPeak);
+  ov.innerHTML = `
+    <div style="font-size:13px;letter-spacing:3px;color:#ff85a2;font-weight:800;">👑 巅峰对决 · 境界积分与巅峰能量结算</div>
+    <div style="font-size:26px;font-weight:900;color:${endPk.col};margin:10px 0;">${endPk.title} · ${res.endPeak} 分</div>
+    <div id="pk-steps-row" style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:10px 0 16px;"></div>
+    <div style="padding:12px 20px;border-radius:12px;background:rgba(15,23,42,0.9);border:1px solid #00f2fe;font-size:14px;color:#e2e8f0;">
+      ⚡ 巅峰能量变动：<b>${res.startEnergy}</b> → <b style="color:#ffd700;">${res.endEnergy}</b>
+      （本局评分 <b>${res.grade}</b> 获得 <span style="color:#2ecc71;">+${res.gainedEnergy}</span> 能量${res.energySpent > 0 ? `，抵扣/增幅消耗 <span style="color:#ff6b81;">-${res.energySpent}</span>` : ""}）
+    </div>
+    <button id="pk-confirm-btn" class="btn btn-gold" disabled style="margin-top:22px;opacity:0.35;min-width:180px;">⏳ 巅峰结算中...</button>
+  `;
+  const row = document.getElementById("pk-steps-row");
+  let delay = 400;
+  res.steps.forEach(st => {
+    setTimeout(() => {
+      const sign = st.delta > 0 ? `+${st.delta}` : `${st.delta}`;
+      row.insertAdjacentHTML("beforeend", `<span class="rc-step-pill" style="--st-col:${st.col};">${st.label} <b>${sign}</b></span>`);
+      try { AudioFX.play(st.delta >= 0 ? "fuse" : "hit"); } catch (e) {}
+    }, delay);
+    delay += 750;
+  });
+  setTimeout(() => {
+    const btn = document.getElementById("pk-confirm-btn");
+    if (btn) {
+      btn.disabled = false; btn.style.opacity = "1"; btn.textContent = "✔ 确认结算并返回演武大厅";
+      btn.onclick = () => { ov.remove(); MatchGuard.setLock(false); if (onDone) onDone(); };
+    }
+  }, delay + 250);
+};
+
+// 接管战后结算主流程，战报弹窗关闭后弹出全屏不可退出充能/星星镶嵌过场
+const _chargeEndMatch = Game.endMatch.bind(Game);
+Game.endMatch = function(p1Won, lastMsg) {
+  if (MatchGuard.isForceQuit) { MatchGuard.setLock(false); return; }
+
+  const isDirectKillWin = Boolean(p1Won && this.p2.hp <= 0 && this.lastUsedWeapon);
+  const rating = RatingEngine.evaluate(p1Won, this.p1, this.p2, this.rnd, isDirectKillWin);
+
+  let rankedRes = null, peakRes = null;
+  if (OnlinePVP && OnlinePVP.active && this.subMode === "RANKED") {
+    rankedRes = RankPointSystem.settleRankedMatch(p1Won, rating.grade);
+  } else if (OnlinePVP && OnlinePVP.active && this.subMode === "PEAK") {
+    const oppPeak = this.p2.peakPts !== undefined ? this.p2.peakPts : Number(DeviceProfile.data.peakPoints || 0);
+    peakRes = PeakEnergySystem.settlePeakMatch(p1Won, oppPeak, rating.grade);
+  }
+
+  const savedSubMode = this.subMode;
+  if (rankedRes || peakRes) this.subMode = "CASUAL_SETTLED";
+  _chargeEndMatch(p1Won, lastMsg);
+  this.subMode = savedSubMode;
+
+  const hookReturnBtn = setInterval(() => {
+    const box = document.getElementById("modal-uni-box");
+    if (box && document.getElementById("modal-universal").classList.contains("open")) {
+      clearInterval(hookReturnBtn);
+      box.querySelectorAll("button").forEach(b => {
+        if (b.textContent.includes("返回演武大厅")) {
+          b.onclick = function() {
+            Game.closeModals();
+            if (rankedRes) PostMatchArenaAnim.playRankedSequence(rankedRes, rating.grade, () => Game.navTo("screen-menu"));
+            else if (peakRes) PostMatchArenaAnim.playPeakSequence(peakRes, () => Game.navTo("screen-menu"));
+            else { MatchGuard.setLock(false); Game.navTo("screen-menu"); }
+          };
+        }
+      });
+    }
+  }, 150);
+};
+</script>
 
 </body>
 </html>
