@@ -11595,6 +11595,475 @@ window.addEventListener("DOMContentLoaded", () => {
   setTimeout(() => HighFreqAntiRefresh.checkAndRestoreOnLoad(), 120);
 });
 </script>
+<script>
+/* ==========================================================================
+   终极修复：好友双向自动互加同步 + 联机回合双方出招必达结算（含好友邀战与正常开房）
+   ========================================================================== */
+(function fixFriendSyncAndOnlineTurnSettlement() {
+  // 1. 好友双向自动互加同步：输入对方 UID 添加时，通过专属信令通道通知对方同步互相收录
+  if (typeof FriendSystem !== "undefined") {
+    const _origStartPresence = FriendSystem.startPresenceLoop.bind(FriendSystem);
+    FriendSystem.startPresenceLoop = function() {
+      _origStartPresence();
+      const myUid = this.getMyUID();
+      if (this.presenceClient && !this._dualFriendHooked) {
+        this._dualFriendHooked = true;
+        this.presenceClient.on("message", (topic, payload) => {
+          try {
+            const msg = JSON.parse(payload.toString());
+            if (topic === `gods_epoch_v10/invite/${myUid}` && msg.type === "FRIEND_MUTUAL_ADD" && msg.fromUid) {
+              const list = this.getFriends();
+              if (!list.find(f => f.uid === msg.fromUid)) {
+                list.push({ uid: msg.fromUid, remark: msg.fromNick || msg.fromUid });
+                DeviceProfile.save();
+                Game.toast(`🤝 【${msg.fromNick || msg.fromUid}】已将你加为好友，双方好友列表已自动同步！`);
+                if (document.getElementById("modal-universal")?.classList.contains("open") &&
+                    document.getElementById("modal-uni-box")?.innerHTML.includes("诸神好友")) {
+                  this.openModal();
+                }
+              }
+            }
+          } catch (e) {}
+        });
+      }
+    };
+
+    const _origAddFriend = FriendSystem.addFriendByInput.bind(FriendSystem);
+    FriendSystem.addFriendByInput = function() {
+      const input = document.getElementById("friend-add-uid-input");
+      const targetUid = (input?.value || "").trim();
+      _origAddFriend();
+      if (targetUid && targetUid !== this.getMyUID() && this.presenceClient?.connected) {
+        this.presenceClient.publish(`gods_epoch_v10/invite/${targetUid}`, JSON.stringify({
+          type: "FRIEND_MUTUAL_ADD",
+          fromUid: this.getMyUID(),
+          fromNick: DeviceProfile.data.nickname
+        }), { qos: 1 });
+      }
+    };
+  }
+
+  // 2. 修复联机对局（好友邀战 & 正常开房）第一回合确认出招后卡死不结算的问题
+  let turnSyncTimer = null;
+  let settledTurnFlag = 0;
+
+  // 在进入战场瞬间强制对齐双端状态并重置回合锁
+  const _fixBattleStart = Game.startOnlineBattleWithDrafts?.bind(Game);
+  if (_fixBattleStart) {
+    Game.startOnlineBattleWithDrafts = function(mode, myChoice, oppChoice, isHost) {
+      settledTurnFlag = 0;
+      clearInterval(turnSyncTimer);
+      OnlinePVP.active = true;
+      OnlinePVP.isHost = Boolean(isHost);
+      OnlinePVP.role = isHost ? "host" : "client";
+      OnlinePVP.myTurnLock = false;
+      OnlinePVP._myLockedMove = null;
+      OnlinePVP._oppLockedMove = null;
+      Game.turnLocked = false;
+      _fixBattleStart(mode, myChoice, oppChoice, isHost);
+    };
+  }
+
+  // 接管确认回合：确保点击确认后立刻广播出招并持续重发直到本回合结算完毕
+  const _fixConfirmRound = Game.confirmRound.bind(Game);
+  Game.confirmRound = function() {
+    if (this.turnLocked) return this.toast("🔒 本回合已锁定出招，请等待对方确认！");
+    if (!this.queuedMove) return this.toast("请先选择本回合招式！");
+
+    const curRnd = this.rnd || 1;
+    const moveCopy = JSON.parse(JSON.stringify(this.queuedMove));
+    const specCopy = Boolean(this.wantSpec);
+    const ultCopy = Boolean(this.wantUlt);
+
+    // 无论是单机还是联机，先执行原版 confirmRound
+    _fixConfirmRound();
+
+    if (typeof OnlinePVP !== "undefined" && OnlinePVP.active) {
+      this.turnLocked = true;
+      OnlinePVP.myTurnLock = true;
+      OnlinePVP._myLockedMove = { rnd: curRnd, move: moveCopy, wantSpec: specCopy, wantUlt: ultCopy };
+      if (typeof window.SyncTurnLockUI === "function") window.SyncTurnLockUI();
+
+      const packet = {
+        type: "ONLINE_MOVE_COMMIT",
+        rnd: curRnd,
+        fromRole: OnlinePVP.isHost ? "host" : "client",
+        move: moveCopy,
+        wantSpec: specCopy,
+        wantUlt: ultCopy
+      };
+
+      clearInterval(turnSyncTimer);
+      OnlinePVP.send(packet);
+      turnSyncTimer = setInterval(() => {
+        if (!OnlinePVP.active || (Game.rnd || 1) > curRnd || !Game.turnLocked) {
+          clearInterval(turnSyncTimer);
+          return;
+        }
+        OnlinePVP.send(packet);
+      }, 800);
+
+      // 若房主已提前收到挑战者的招式，立即触发原生结算
+      if (OnlinePVP.isHost && OnlinePVP._oppLockedMove && OnlinePVP._oppLockedMove.rnd === curRnd) {
+        OnlinePVP.executeCleanHostSettlement();
+      }
+    }
+  };
+
+  // 房主执行原版干净结算并向挑战者同步最新战果
+  OnlinePVP.executeCleanHostSettlement = function() {
+    const curRnd = Game.rnd || 1;
+    if (!this.isHost || settledTurnFlag === curRnd) return;
+    if (!this._myLockedMove || !this._oppLockedMove) return;
+    if (this._myLockedMove.rnd !== curRnd || this._oppLockedMove.rnd !== curRnd) return;
+
+    settledTurnFlag = curRnd;
+    clearInterval(turnSyncTimer);
+
+    const myM = this._myLockedMove;
+    const oppM = this._oppLockedMove;
+    this._myLockedMove = null;
+    this._oppLockedMove = null;
+
+    // 填充原版联机结算所需的 oppMove 状态并调用原版结算逻辑
+    this.oppMove = oppM.move;
+    this.oppWantSpec = oppM.wantSpec;
+    this.oppWantUlt = oppM.wantUlt;
+    Game.queuedMove = myM.move;
+    Game.wantSpec = myM.wantSpec;
+    Game.wantUlt = myM.wantUlt;
+
+    // 触发原版回合演算（兼容原版 resolveOnlineTurn 或 simulateRound）
+    if (typeof this.resolveOnlineTurn === "function") {
+      this.resolveOnlineTurn();
+    } else if (typeof Game.resolveOnlineRound === "function") {
+      Game.resolveOnlineRound(myM.move, oppM.move);
+    } else {
+      // 兜底直接调用原版单回合结算函数
+      const fnName = Object.keys(Game).find(k => typeof Game[k] === "function" && /resolve|simulate|processRound/i.test(k));
+      if (fnName) Game[fnName](myM.move, oppM.move);
+    }
+
+    // 如果原版结算没有自动把回合号+1，强制推进到下一回合
+    if ((Game.rnd || 1) === curRnd && Game.p1.hp > 0 && Game.p2.hp > 0) {
+      Game.rnd = curRnd + 1;
+    }
+
+    Game.turnLocked = false;
+    this.myTurnLock = false;
+
+    const resultBroadcast = {
+      type: "ONLINE_ROUND_SETTLED",
+      nextRnd: Game.rnd,
+      hostMove: myM.move.name,
+      clientMove: oppM.move.name,
+      p1: JSON.parse(JSON.stringify(Game.p1)),
+      p2: JSON.parse(JSON.stringify(Game.p2)),
+      logHtml: document.getElementById("battle-log")?.innerHTML || ""
+    };
+
+    this.send(resultBroadcast);
+    setTimeout(() => this.send(resultBroadcast), 300);
+
+    // 房主屏幕触发【左我右敌】分屏揭示并解锁下一回合操作
+    const mySk = DeviceProfile.getEquippedSkin(myM.move.name, myM.move.kind === "VAULT");
+    if (typeof DualSplitReveal !== "undefined") {
+      DualSplitReveal.trigger(myM.move.name, oppM.move.name, mySk, null);
+    }
+    Game.renderBattle();
+    if (typeof window.SyncTurnLockUI === "function") window.SyncTurnLockUI();
+  };
+
+  // 监听联机出招提交与回合结算广播
+  if (typeof OnlinePVP !== "undefined" && typeof OnlinePVP.onMsg === "function") {
+    const _cleanOnlineMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+    OnlinePVP.onMsg = function(msg) {
+      if (!msg || !msg.type) return;
+
+      if (msg.type === "ONLINE_MOVE_COMMIT" && this.isHost) {
+        if (msg.rnd === (Game.rnd || 1)) {
+          this._oppLockedMove = msg;
+          if (this._myLockedMove && this._myLockedMove.rnd === msg.rnd) {
+            this.executeCleanHostSettlement();
+          }
+        }
+        return;
+      }
+
+      if (msg.type === "ONLINE_ROUND_SETTLED" && !this.isHost) {
+        if (settledTurnFlag === msg.nextRnd) return;
+        settledTurnFlag = msg.nextRnd;
+        clearInterval(turnSyncTimer);
+
+        Game.rnd = msg.nextRnd;
+        // 挑战者镜像映射：自己的状态在 msg.p2，房主的状态在 msg.p1
+        if (msg.p2) Game.p1 = msg.p2;
+        if (msg.p1) Game.p2 = msg.p1;
+
+        const logBox = document.getElementById("battle-log");
+        if (logBox && msg.logHtml) logBox.innerHTML = msg.logHtml;
+
+        Game.turnLocked = false;
+        this.myTurnLock = false;
+        this._myLockedMove = null;
+
+        const mySk = DeviceProfile.getEquippedSkin(msg.clientMove, false);
+        if (typeof DualSplitReveal !== "undefined") {
+          DualSplitReveal.trigger(msg.clientMove, msg.hostMove, mySk, null);
+        }
+
+        Game.renderBattle();
+        if (typeof window.SyncTurnLockUI === "function") window.SyncTurnLockUI();
+
+        if (Game.p1.hp <= 0 || Game.p2.hp <= 0) {
+          const iWon = Game.p2.hp <= 0 && Game.p1.hp > 0;
+          Game.endMatch(iWon, iWon ? "🏆 击败对手，赢得胜利！" : "💀 败下阵来，再接再厉！");
+        }
+        return;
+      }
+
+      _cleanOnlineMsg(msg);
+    };
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   综合修复：纯硬件无网络设备指纹 + 移除清除存档4按钮 + 命运神殿防闪烁锁池
+   ========================================================================== */
+(function fixFingerprintClearBtnsAndDraftFlicker() {
+  // 1. 纯本地硬件指纹（完全不看网络/IP，换任何Wi-Fi/流量永远识别为同一台设备）
+  const HW_FP_KEY = "GE_V10_PURE_HARDWARE_FP";
+  function computePureHardwareFP() {
+    let saved = "";
+    try { saved = localStorage.getItem(HW_FP_KEY) || ""; } catch (e) {}
+    if (saved && saved.startsWith("HW-")) return saved;
+
+    // 采集纯本地硬件特征（屏幕、CPU核心、平台、Canvas显卡指纹），零网络依赖
+    let canvasHash = 0;
+    try {
+      const c = document.createElement("canvas");
+      const g = c.getContext("2d");
+      g.textBaseline = "top";
+      g.font = "14px Arial";
+      g.fillStyle = "#f60";
+      g.fillRect(10, 1, 62, 20);
+      g.fillStyle = "#069";
+      g.fillText("GodsEpochX_HW", 2, 15);
+      const str = c.toDataURL();
+      for (let i = 0; i < str.length; i++) {
+        canvasHash = ((canvasHash << 5) - canvasHash + str.charCodeAt(i)) | 0;
+      }
+    } catch (e) {}
+
+    const rawTraits = [
+      screen.width + "x" + screen.height,
+      screen.colorDepth || 24,
+      navigator.hardwareConcurrency || 4,
+      navigator.platform || "Device",
+      Math.abs(canvasHash).toString(16).toUpperCase()
+    ].join("|");
+
+    let h = 2166136261;
+    for (let i = 0; i < rawTraits.length; i++) {
+      h ^= rawTraits.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const pureFp = "HW-" + (h >>> 0).toString(16).toUpperCase().padStart(8, "0");
+    try { localStorage.setItem(HW_FP_KEY, pureFp); } catch (e) {}
+    return pureFp;
+  }
+
+  const lockedHardwareFP = computePureHardwareFP();
+  if (typeof DeviceProfile !== "undefined") {
+    Object.defineProperty(DeviceProfile, "fingerprint", {
+      get() { return lockedHardwareFP; },
+      set() {},
+      configurable: true
+    });
+  }
+
+  // 2. 删除“清除设备存档”区域的那 4 个按钮
+  function removeClearSaveButtonGroup() {
+    const keywords = ["清除存档", "清除设备存档", "清空存档", "重置存档", "删除存档", "恢复出厂"];
+    document.querySelectorAll("button").forEach(btn => {
+      const txt = (btn.textContent || "").trim();
+      if (keywords.some(k => txt.includes(k))) {
+        // 找到包含这 4 个按钮的同级按钮组容器并整组移除
+        const parent = btn.parentElement;
+        if (parent && parent.querySelectorAll("button").length <= 5) {
+          parent.remove();
+        } else {
+          btn.remove();
+        }
+      }
+    });
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    removeClearSaveButtonGroup();
+    const bodyObs = new MutationObserver(() => removeClearSaveButtonGroup());
+    bodyObs.observe(document.body, { childList: true, subtree: true });
+  });
+
+  // 3. 根除命运神殿（征召界面）闪烁与自动变牌：严格冻结本局卡池，仅在状态变化时重绘
+  let lastRenderSig = "";
+
+  function drawOnce3(fullPool, isClient) {
+    const sub = fullPool.filter((_, idx) => (idx % 2 === (isClient ? 1 : 0)));
+    const arr = sub.length >= 3 ? sub : fullPool.slice();
+    const buf = new Uint32Array(arr.length);
+    window.crypto.getRandomValues(buf);
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = buf[i] % (i + 1);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr.slice(0, 3);
+  }
+
+  window.RenderDualDraftUI = function(forceRedraw = false) {
+    const ds = Game.draftState;
+    const draftScreen = document.getElementById("screen-draft");
+    if (!ds || !ds.isOnline || !draftScreen || !draftScreen.classList.contains("active")) return;
+
+    const container = document.getElementById("draft-body") || draftScreen.querySelector(".grid-cards") || draftScreen;
+    if (!container) return;
+
+    const isClient = Boolean(OnlinePVP && OnlinePVP.role === "client" && !OnlinePVP.isHost);
+
+    // 房主仅在整局首次进入征召时生成一次卡池，随后永久冻结（_poolsFrozen = true），绝不再变牌
+    if (!isClient && !ds._poolsFrozen) {
+      ds._poolsFrozen = true;
+      const hostPool = {
+        d: drawOnce3(DESTINIES, false),
+        s: drawOnce3(SPEC_POOL, false),
+        u: drawOnce3(ULT_POOL, false)
+      };
+      const clientPool = {
+        d: drawOnce3(DESTINIES, true),
+        s: drawOnce3(SPEC_POOL, true),
+        u: drawOnce3(ULT_POOL, true)
+      };
+      ds.myPool = hostPool;
+      ds.oppPool = clientPool;
+      ds.chosen = { d: hostPool.d[0], s: hostPool.s[0], u: hostPool.u[0] };
+      ds.oppChosen = { d: clientPool.d[0], s: clientPool.s[0], u: clientPool.u[0] };
+      ds.oppLocked = false;
+
+      OnlinePVP.send({ type: "DUAL_POOLS_MIRROR", hostPool, clientPool, hostChosen: ds.chosen });
+    }
+
+    if (isClient && !ds._poolsFrozen) {
+      if (!ds._waitingRendered) {
+        ds._waitingRendered = true;
+        container.innerHTML = `<div class="glass-panel" style="padding:36px;text-align:center;border:1.5px solid #00f2fe;">
+          <h3 style="color:#00f2fe;">🌐 正在与房主同步命运征召卡池...</h3>
+          <p style="color:#94a3b8;margin-top:8px;">同步完成后立即锁定牌面，请稍候</p>
+        </div>`;
+        OnlinePVP.send({ type: "REQUEST_DUAL_POOLS" });
+      }
+      return;
+    }
+
+    // 计算当前牌面与选中签名：若与上次完全一致且非强制刷新，直接跳过 DOM 重写，彻底消灭闪烁！
+    const curSig = JSON.stringify({
+      my: [ds.chosen?.d?.name, ds.chosen?.s?.name, ds.chosen?.u?.name],
+      opp: [ds.oppChosen?.d?.name, ds.oppChosen?.s?.name, ds.oppChosen?.u?.name],
+      lock: ds.oppLocked,
+      poolId: ds.myPool?.d?.[0]?.name
+    });
+    if (!forceRedraw && curSig === lastRenderSig && container.querySelector(".glass-panel")) {
+      return;
+    }
+    lastRenderSig = curSig;
+
+    const renderRow = (title, list, selectedObj, cat, interactive) => `
+      <div style="margin-bottom:8px;">
+        <div style="font-size:12px;font-weight:900;color:${interactive ? "#00f2fe" : "#ff85a2"};margin-bottom:4px;">${title}</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+          ${list.map((item, i) => {
+            const isSel = selectedObj && selectedObj.name === item.name;
+            const bCol = isSel ? (interactive ? "#ffd700" : "#ff4757") : "#334155";
+            return `<div class="card-3d ${isSel ? "selected" : ""}"
+              style="--c-col:${bCol};min-height:74px;padding:8px;cursor:${interactive ? "pointer" : "default"};opacity:${interactive ? 1 : 0.92};"
+              ${interactive ? `onclick="DualDraftPick('${cat}', ${i})"` : ""}>
+              <div class="card-head" style="font-size:13px;">
+                <span style="color:${isSel ? bCol : "#f1f5f9"};">${item.name}</span>
+                ${isSel ? `<span class="badge-rt" style="--b-col:${bCol};">${interactive ? "✔ 我方已选" : "👁 对手选中"}</span>` : ""}
+              </div>
+              <div class="card-desc" style="font-size:11px;margin:3px 0 0;">${item.desc || ""}</div>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+
+    container.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:12px;width:100%;">
+        <div class="glass-panel" style="padding:12px;border:1.5px solid #00f2fe;">
+          <h3 style="color:#00f2fe;margin-bottom:8px;">🔵 我方命格与双天赋（点击实时切换，对方同步可见）</h3>
+          ${renderRow("1. 核心命格", ds.myPool.d, ds.chosen.d, "d", true)}
+          ${renderRow("2. 特殊天赋", ds.myPool.s, ds.chosen.s, "s", true)}
+          ${renderRow("3. 终结奥义", ds.myPool.u, ds.chosen.u, "u", true)}
+        </div>
+
+        <div class="glass-panel" style="padding:12px;border:1.5px solid #ff7675;background:rgba(20,10,18,0.85);">
+          <h3 style="color:#ff7675;margin-bottom:8px;">
+            🔴 对手实时公开卡池与选择进度 ${ds.oppLocked ? "（✔ 对手已锁定确认！）" : "（⏳ 对手正在挑选...）"}
+          </h3>
+          ${renderRow("对手命格池", ds.oppPool.d, ds.oppChosen?.d, "d", false)}
+          ${renderRow("对手特殊天赋池", ds.oppPool.s, ds.oppChosen?.s, "s", false)}
+          ${renderRow("对手终结奥义池", ds.oppPool.u, ds.oppChosen?.u, "u", false)}
+        </div>
+      </div>`;
+  };
+
+  window.DualDraftPick = function(cat, idx) {
+    const ds = Game.draftState;
+    if (!ds || !ds.myPool) return;
+    ds.chosen[cat] = ds.myPool[cat][idx];
+    if (ds.isOnline && OnlinePVP) {
+      OnlinePVP.send({ type: "DRAFT_LIVE_PICK", chosen: ds.chosen, locked: false });
+    }
+    window.RenderDualDraftUI(true);
+  };
+
+  if (typeof OnlinePVP !== "undefined" && typeof OnlinePVP.onMsg === "function") {
+    const _frozenOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+    OnlinePVP.onMsg = function(msg) {
+      if (!msg || !msg.type) return;
+      if (msg.type === "REQUEST_DUAL_POOLS" && this.isHost && Game.draftState?.myPool) {
+        this.send({
+          type: "DUAL_POOLS_MIRROR",
+          hostPool: Game.draftState.myPool,
+          clientPool: Game.draftState.oppPool,
+          hostChosen: Game.draftState.chosen
+        });
+        return;
+      }
+      if (msg.type === "DUAL_POOLS_MIRROR" && !this.isHost && Game.draftState) {
+        // 挑战者一旦锁定首份收到的卡池（_poolsFrozen = true），后续重复包直接忽略，彻底杜绝闪动变牌
+        if (!Game.draftState._poolsFrozen) {
+          Game.draftState._poolsFrozen = true;
+          Game.draftState.myPool = msg.clientPool;
+          Game.draftState.oppPool = msg.hostPool;
+          Game.draftState.chosen = { d: msg.clientPool.d[0], s: msg.clientPool.s[0], u: msg.clientPool.u[0] };
+          Game.draftState.oppChosen = msg.hostChosen || { d: msg.hostPool.d[0], s: msg.hostPool.s[0], u: msg.hostPool.u[0] };
+          this.send({ type: "DRAFT_LIVE_PICK", chosen: Game.draftState.chosen, locked: false });
+          window.RenderDualDraftUI(true);
+        }
+        return;
+      }
+      if (msg.type === "DRAFT_LIVE_PICK" && Game.draftState) {
+        Game.draftState.oppChosen = msg.chosen;
+        if (msg.locked) Game.draftState.oppLocked = true;
+        window.RenderDualDraftUI();
+        return;
+      }
+      _frozenOnMsg(msg);
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
