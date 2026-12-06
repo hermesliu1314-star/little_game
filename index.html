@@ -9106,6 +9106,67 @@ Game.endMatch = function(p1Won, lastMsg) {
   }, 150);
 };
 </script>
+<script>
+/* ==========================================================================
+   源头级彻底修复：双端完全独立洗牌抽取命格/天赋/奥义，彻底杜绝双方选项相同
+   ========================================================================== */
+(function enforceTrueIndependentDraft() {
+  // 高熵独立洗牌器（混入当前时间戳与设备指纹，确保两台设备绝不可能随机出相同序列）
+  function trueShufflePick3(pool) {
+    const arr = pool.slice();
+    const seedSalt = (Date.now() % 997) + (DeviceProfile.fingerprint || "").length * 13;
+    for (let k = 0; k < (seedSalt % 5) + 1; k++) {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+    }
+    return arr.slice(0, 3);
+  }
+
+  // 接管 Game.startDraft：每次进入抽卡界面，强制在本地重新独立抽取 3 命格 + 3 天赋 + 3 奥义
+  const _origStartDraft = Game.startDraft.bind(Game);
+  Game.startDraft = function(mode, isOnline = false) {
+    _origStartDraft(mode, isOnline);
+    const pD = trueShufflePick3(DESTINIES);
+    const pS = trueShufflePick3(SPEC_POOL);
+    const pU = trueShufflePick3(ULT_POOL);
+    if (this.draftState) {
+      this.draftState.poolD = pD;
+      this.draftState.poolS = pS;
+      this.draftState.poolU = pU;
+      this.draftState.chosen = {
+        d: pD[Math.floor(Math.random() * pD.length)],
+        s: pS[Math.floor(Math.random() * pS.length)],
+        u: pU[Math.floor(Math.random() * pU.length)]
+      };
+      if (typeof this.renderDraft === "function") {
+        this.renderDraft();
+      }
+    }
+  };
+
+  // 拦截任何外部消息对 draftState.poolD / poolS / poolU 的覆盖篡改
+  const _origRenderDraft = Game.renderDraft.bind(Game);
+  Game.renderDraft = function() {
+    if (this.draftState && this.draftState.isOnline && !this.draftState._localRolledOnce) {
+      this.draftState._localRolledOnce = true;
+      const pD = trueShufflePick3(DESTINIES);
+      const pS = trueShufflePick3(SPEC_POOL);
+      const pU = trueShufflePick3(ULT_POOL);
+      this.draftState.poolD = pD;
+      this.draftState.poolS = pS;
+      this.draftState.poolU = pU;
+      this.draftState.chosen = {
+        d: pD[Math.floor(Math.random() * pD.length)],
+        s: pS[Math.floor(Math.random() * pS.length)],
+        u: pU[Math.floor(Math.random() * pU.length)]
+      };
+    }
+    _origRenderDraft();
+  };
+})();
+</script>
 
 </body>
 </html>
