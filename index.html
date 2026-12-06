@@ -10230,6 +10230,277 @@ window.addEventListener("DOMContentLoaded", () => {
   }, 300);
 })();
 </script>
+<style>
+/* ==========================================================================
+   回合结束【左右半屏交锋揭示横幅】样式（左：我方 | 右：对手）
+   ========================================================================== */
+#turn-reveal-overlay {
+  position: fixed; inset: 0; z-index: 8800; pointer-events: none;
+  display: flex; align-items: center; justify-content: space-between;
+  opacity: 0; transition: opacity 0.22s ease;
+}
+#turn-reveal-overlay.show { opacity: 1; }
+.reveal-half {
+  width: 48%; height: 100%; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; padding: 16px;
+}
+.reveal-divider {
+  width: 4px; height: 76%; border-radius: 4px;
+  background: linear-gradient(180deg, transparent, #00f2fe, #ffd700, #ff4757, transparent);
+  box-shadow: 0 0 22px #ffd700;
+}
+.reveal-card {
+  padding: 14px 24px; border-radius: 14px; text-align: center;
+  background: rgba(9, 13, 22, 0.9); backdrop-filter: blur(10px);
+  border: 2px solid var(--rv-col, #00f2fe);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8), 0 0 20px var(--rv-col, #00f2fe);
+  transform: scale(0.86); transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#turn-reveal-overlay.show .reveal-card { transform: scale(1); }
+</style>
+
+<script>
+/* ==========================================================================
+   1. 确认回合后绝对锁定（禁止再次点击选招或切换天赋）& 2. 左右半屏分屏交锋揭示演出
+   ========================================================================== */
+const DualSplitReveal = {
+  active: false,
+  leftMove: "",
+  rightMove: "",
+  leftCol: "#00f2fe",
+  rightCol: "#ff4757",
+  leftSkin: null,
+  rightSkin: null,
+  startTime: 0,
+  duration: 1850,
+
+  trigger(myMoveName, oppMoveName, mySkinObj = null, oppSkinObj = null) {
+    this.active = true;
+    this.leftMove = myMoveName || "蓄势";
+    this.rightMove = oppMoveName || "蓄势";
+    this.leftSkin = mySkinObj;
+    this.rightSkin = oppSkinObj;
+    this.leftCol = mySkinObj ? mySkinObj.col : "#00f2fe";
+    this.rightCol = oppSkinObj ? oppSkinObj.col : "#ff4757";
+    this.startTime = performance.now();
+
+    let ov = document.getElementById("turn-reveal-overlay");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "turn-reveal-overlay";
+      document.body.appendChild(ov);
+    }
+
+    const p1Name = Game.p1 ? Game.p1.name : "我方";
+    const p2Name = Game.p2 ? Game.p2.name : "对手";
+
+    ov.innerHTML = `
+      <div class="reveal-half">
+        <div class="reveal-card" style="--rv-col:${this.leftCol};">
+          <div style="font-size:12px;color:#74b9ff;font-weight:900;">🔵 【我方】${p1Name}</div>
+          <div style="font-size:24px;font-weight:900;color:${this.leftCol};margin:6px 0;text-shadow:0 0 12px ${this.leftCol};">
+            ${this.leftMove}
+          </div>
+          <div style="font-size:11px;color:#cbd5e1;">${mySkinObj ? `涂装：${mySkinObj.name}` : "本源招式"}</div>
+        </div>
+      </div>
+      <div class="reveal-divider"></div>
+      <div class="reveal-half">
+        <div class="reveal-card" style="--rv-col:${this.rightCol};">
+          <div style="font-size:12px;color:#ff7675;font-weight:900;">🔴 【对手】${p2Name}</div>
+          <div style="font-size:24px;font-weight:900;color:${this.rightCol};margin:6px 0;text-shadow:0 0 12px ${this.rightCol};">
+            ${this.rightMove}
+          </div>
+          <div style="font-size:11px;color:#cbd5e1;">${oppSkinObj ? `涂装：${oppSkinObj.name}` : "本源招式"}</div>
+        </div>
+      </div>`;
+
+    ov.classList.add("show");
+    try { AudioFX.play("fuse"); } catch (e) {}
+
+    setTimeout(() => {
+      ov.classList.remove("show");
+      this.active = false;
+    }, this.duration);
+  },
+
+  // 在 Canvas 上同时绘制左半屏（我方）与右半屏（对手）专属分屏特效（永远左我右敌）
+  renderSplitVFX(ctx) {
+    if (!this.active) return;
+    const el = performance.now() - this.startTime;
+    if (el >= this.duration) { this.active = false; return; }
+    const prog = el / this.duration;
+    const alpha = prog < 0.15 ? prog / 0.15 : (prog > 0.8 ? (1 - prog) / 0.2 : 1);
+    const w = window.innerWidth, h = window.innerHeight;
+    const halfW = w / 2, cy = h * 0.5;
+    const t = el * 0.005;
+
+    const drawHalfBurst = (clipX, centerX, col, skinObj, dir) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(clipX, 0, halfW, h);
+      ctx.clip(); // 严格裁剪限定在对应半屏内，互不越界！
+      ctx.globalAlpha = alpha;
+      ctx.globalCompositeOperation = "lighter";
+
+      // 1. 半屏专属能量冲击光波
+      const grad = ctx.createRadialGradient(centerX, cy, 10, centerX, cy, halfW * 0.85);
+      grad.addColorStop(0, "#ffffff");
+      grad.addColorStop(0.35, col);
+      grad.addColorStop(1, "transparent");
+      ctx.fillStyle = grad;
+      ctx.fillRect(clipX, 0, halfW, h);
+
+      // 2. 向中线交锋突进的动态几何剑气/光环
+      const rushX = centerX + dir * (prog * halfW * 0.42);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(rushX, cy, 55 + Math.sin(t * 4) * 12, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(rushX - dir * 70, cy - 45);
+      ctx.lineTo(rushX + dir * 35, cy);
+      ctx.lineTo(rushX - dir * 70, cy + 45);
+      ctx.stroke();
+
+      // 3. 若该方装备了专属皮肤，叠加绘制皮肤旋转星阵
+      if (skinObj) {
+        ctx.save();
+        ctx.translate(rushX, cy);
+        ctx.rotate(t * 2 * dir);
+        ctx.strokeStyle = skinObj.col || col;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(-38, -38, 76, 76);
+        ctx.restore();
+      }
+      ctx.restore();
+    };
+
+    // 左半屏永远绘制我方特效（向右突进），右半屏永远绘制对手特效（向左突进）
+    drawHalfBurst(0, halfW * 0.5, this.leftCol, this.leftSkin, 1);
+    drawHalfBurst(halfW, halfW * 1.5, this.rightCol, this.rightSkin, -1);
+  }
+};
+
+// 挂载分屏特效渲染器到主 Canvas 循环
+const _splitCanvasLoop = VFX.loop.bind(VFX);
+VFX.loop = function() {
+  _splitCanvasLoop();
+  if (DualSplitReveal.active && this.ctx) {
+    DualSplitReveal.renderSplitVFX(this.ctx);
+  }
+};
+
+// 1. 强化出招与确认回合锁死逻辑：点击确认回合后，禁止任何后续选招或修改操作
+Game.turnLocked = false;
+
+const _lockPickMove = Game.pickMove.bind(Game);
+Game.pickMove = function(kind, name, vIdx) {
+  if (this.turnLocked || (OnlinePVP && OnlinePVP.active && OnlinePVP.myTurnLock)) {
+    return this.toast("🔒 本回合指令已确认锁定，无法更改操作！");
+  }
+  _lockPickMove(kind, name, vIdx);
+};
+
+// 锁定战斗面板中的所有按钮（一旦确认回合，全部置灰不可更改）
+function applyTurnLockUI() {
+  const locked = Boolean(Game.turnLocked || (OnlinePVP && OnlinePVP.active && OnlinePVP.myTurnLock));
+  const area = document.getElementById("battle-actions") || document.getElementById("screen-battle");
+  if (!area) return;
+
+  area.querySelectorAll("button").forEach(btn => {
+    const txt = btn.textContent || "";
+    if (txt.includes("强制退出") || txt.includes("投降")) return;
+    if (locked) {
+      btn.disabled = true;
+      btn.style.opacity = "0.48";
+      btn.style.pointerEvents = "none";
+      if (txt.includes("确认回合") || txt.includes("确认出招")) {
+        btn.textContent = "🔒 已锁定出招（等待揭示结算...）";
+      }
+    }
+  });
+}
+
+const _lockRenderBattle = Game.renderBattle.bind(Game);
+Game.renderBattle = function() {
+  _lockRenderBattle();
+  applyTurnLockUI();
+};
+
+// 2. 单机模式点击确认回合：立即锁定并触发【左我右敌】分屏揭示，演出后结算回合
+const _revealConfirmRound = Game.confirmRound.bind(Game);
+Game.confirmRound = function() {
+  if (this.turnLocked) return this.toast("🔒 本回合指令已锁定，无法更改！");
+  if (!this.queuedMove) return this.toast("请先选择本回合招式！");
+
+  this.turnLocked = true;
+  applyTurnLockUI();
+
+  // 单机模式下预先获取我方招式与AI招式用于分屏揭示
+  if (!OnlinePVP || !OnlinePVP.active) {
+    const myMove = this.queuedMove.name;
+    const isVault = this.queuedMove.kind === "VAULT";
+    const mySk = DeviceProfile.getEquippedSkin(myMove, isVault);
+
+    _revealConfirmRound();
+    this.turnLocked = false;
+
+    const aiMove = this.p2?.lastMove || "蓄势";
+    DualSplitReveal.trigger(myMove, aiMove, mySk, null);
+    this.renderBattle();
+    return;
+  }
+
+  // 联机模式下：立即锁死本地按钮，等待双端同步揭示
+  _revealConfirmRound();
+  applyTurnLockUI();
+};
+
+// 3. 多人联机双端回合揭示同步：双方都确认出招后，各自屏幕【左侧显示自己、右侧显示对手】同步揭示
+const _revealOnlineRoundLocal = Game.finishOnlineRoundLocal.bind(Game);
+Game.finishOnlineRoundLocal = function(msg, isKill) {
+  this.turnLocked = false;
+  // 提取双方本回合招式名（兼容 host/client 视角，永远确保自己在左、对手在右）
+  const myMoveName = (OnlinePVP.lastMyMoveName || this.lastUsedWeapon || "出招");
+  const oppMoveName = (OnlinePVP.lastOppMoveName || "出招");
+  const mySk = DeviceProfile.getEquippedSkin(myMoveName, false);
+  DualSplitReveal.trigger(myMoveName, oppMoveName, mySk, null);
+  _revealOnlineRoundLocal(msg, isKill);
+};
+
+// 记录联机双方本回合提交的招式名称供揭示横幅精准展示
+const _trackMyLockSend = OnlinePVP.send.bind(OnlinePVP);
+OnlinePVP.send = function(data) {
+  if (data && data.type === "TURN_LOCK" && data.move) {
+    OnlinePVP.lastMyMoveName = data.move.name;
+  }
+  if (data && data.type === "TURN_RESULT") {
+    data.hostMoveName = OnlinePVP.lastMyMoveName || "";
+    data.clientMoveName = OnlinePVP.lastOppMoveName || "";
+  }
+  _trackMyLockSend(data);
+};
+
+const _trackOppLockMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+OnlinePVP.onMsg = function(msg) {
+  if (msg && msg.type === "TURN_LOCK" && msg.move) {
+    OnlinePVP.lastOppMoveName = msg.move.name;
+  }
+  if (msg && msg.type === "TURN_RESULT") {
+    if (this.isHost) {
+      OnlinePVP.lastOppMoveName = msg.clientMoveName || OnlinePVP.lastOppMoveName;
+    } else {
+      OnlinePVP.lastOppMoveName = msg.hostMoveName || OnlinePVP.lastOppMoveName;
+    }
+  }
+  _trackOppLockMsg(msg);
+};
+</script>
 
 </body>
 </html>
