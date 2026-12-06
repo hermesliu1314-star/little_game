@@ -7601,6 +7601,288 @@ Game.startOnlineBattleWithDrafts = function(mode, myChoice, oppChoice, isHost) {
   _exqStartBattleTrigger();
 };
 </script>
+<script>
+/* ==========================================================================
+   殿堂级鼠标伴生系统 (IdleCompanions)：屏蔽旧版简陋伴生，支持每款珍品典藏独立精雕
+   ========================================================================== */
+const IdleCompanions = {
+  registry: {},
+  trailPool: [],
+
+  spawnTrail(x, y, col, size = 3.2, vx = 0, vy = -0.6, life = 32) {
+    if (this.trailPool.length > 90) return;
+    this.trailPool.push({ x, y, vx, vy, size, col, life, maxLife: life });
+  },
+
+  renderTrails(ctx) {
+    for (let i = this.trailPool.length - 1; i >= 0; i--) {
+      const p = this.trailPool[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.life--;
+      if (p.life <= 0) { this.trailPool.splice(i, 1); continue; }
+      const alpha = p.life / p.maxLife;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = p.col;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+};
+
+// 拦截旧版 VFX.loop 中的简陋鼠标伴生，全权交由 IdleCompanions 殿堂级渲染
+const _cleanBaseLoop = VFX.loop.bind(VFX);
+VFX.loop = function() {
+  const savedIdle = DeviceProfile.data ? DeviceProfile.data.activeIdleSkin : "";
+  // 临时置空 activeIdleSkin 阻止旧版画出那两个简陋小圆弧
+  if (DeviceProfile.data) DeviceProfile.data.activeIdleSkin = "";
+  _cleanBaseLoop();
+  if (DeviceProfile.data) DeviceProfile.data.activeIdleSkin = savedIdle;
+
+  const isMobile = /iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isMobile || !savedIdle || this.mouse.x < 0 || this.mouse.y < 0) return;
+
+  const fn = IdleCompanions.registry[savedIdle];
+  if (fn) {
+    const ctx = this.ctx;
+    const t = performance.now() * 0.003;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    fn(ctx, this.mouse.x, this.mouse.y, t, IdleCompanions);
+    ctx.restore();
+  }
+  IdleCompanions.renderTrails(this.ctx);
+};
+</script>
+<script>
+IdleCompanions.registry["sk_exq_blackhole"] = function(ctx, mx, my, t, sys) {
+  // 1. 环绕鼠标的暗紫引力波纹外环
+  ctx.strokeStyle = "rgba(190, 46, 221, 0.55)";
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  ctx.arc(mx, my, 46, t * 0.8, t * 0.8 + Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 2. 双生轨道微型奇点黑洞（自带金色吸积盘与喷流）
+  for (let k = 0; k < 2; k++) {
+    const ang = t * 1.6 + k * Math.PI;
+    const bx = mx + Math.cos(ang) * 38;
+    const by = my + Math.sin(ang) * 38;
+
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(t * 2.5 + k);
+
+    // 吸积盘椭圆光环
+    ctx.strokeStyle = k === 0 ? "#ff007f" : "#ffd700";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 16, 5.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 漆黑奇点核心与亮白边缘
+    ctx.fillStyle = "#03050a";
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. 持续散落向鼠标中心坍缩的紫金星尘粒子
+    if (Math.random() < 0.45) {
+      sys.spawnTrail(bx, by, k === 0 ? "#ff007f" : "#a29bfe", 3, (mx - bx) * 0.04, (my - by) * 0.04, 24);
+    }
+  }
+};
+</script>
+<script>
+IdleCompanions.registry["sk_exq_excalibur"] = function(ctx, mx, my, t, sys) {
+  // 1. 鼠标外围圣洁黄金六芒星光阵
+  ctx.strokeStyle = "rgba(255, 215, 0, 0.5)";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(mx, my, 42, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 2. 六柄环绕旋转、剑尖朝外的黄金誓约圣剑
+  const swordCount = 6;
+  for (let i = 0; i < swordCount; i++) {
+    const ang = t * 1.4 + (i * Math.PI * 2) / swordCount;
+    const sx = mx + Math.cos(ang) * 42;
+    const sy = my + Math.sin(ang) * 42;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(ang + Math.PI / 2);
+
+    // 黄金剑柄与十字护手
+    ctx.fillStyle = "#ffd700";
+    ctx.fillRect(-1.5, 4, 3, 7);
+    ctx.fillRect(-6, 3, 12, 2.2);
+
+    // 炽白圣光剑刃
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(-2.2, 3);
+    ctx.lineTo(0, -14);
+    ctx.lineTo(2.2, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 3. 持续飘落的圣洁黄金光羽粒子
+  if (Math.random() < 0.5) {
+    const ra = Math.random() * Math.PI * 2;
+    sys.spawnTrail(mx + Math.cos(ra) * 36, my + Math.sin(ra) * 36, Math.random() < 0.5 ? "#ffd700" : "#ffffff", 3.2, (Math.random() - 0.5) * 0.8, 0.7 + Math.random() * 0.6, 35);
+  }
+};
+</script>
+<script>
+IdleCompanions.registry["sk_exq_shura_blade"] = function(ctx, mx, my, t, sys) {
+  // 1. 紫电雷炎八角剑阵法环
+  ctx.strokeStyle = "rgba(190, 46, 221, 0.65)";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let k = 0; k <= 8; k++) {
+    const a = -t * 1.1 + (k * Math.PI) / 4;
+    const px = mx + Math.cos(a) * 40, py = my + Math.sin(a) * 40;
+    if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // 2. 四柄环绕飞舞的紫雷修罗太刀（自带流线弧刃与黄金刀镡）
+  for (let i = 0; i < 4; i++) {
+    const ang = t * 1.9 + (i * Math.PI) / 2;
+    const bx = mx + Math.cos(ang) * 44;
+    const by = my + Math.sin(ang) * 44;
+
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(ang + Math.PI);
+
+    // 漆黑刀柄与黄金刀镡
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(-1.5, 4, 3, 7);
+    ctx.fillStyle = "#ffd700";
+    ctx.fillRect(-4.5, 3, 9, 2);
+
+    // 紫红雷炎太刀弯刃
+    ctx.fillStyle = i % 2 === 0 ? "#e056fd" : "#ff85a2";
+    ctx.beginPath();
+    ctx.moveTo(-1.8, 3);
+    ctx.quadraticCurveTo(3, -8, 0, -19);
+    ctx.lineTo(1.8, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 3. 持续迸发的紫樱雷火光屑粒子
+  if (Math.random() < 0.55) {
+    const ra = Math.random() * Math.PI * 2;
+    sys.spawnTrail(mx + Math.cos(ra) * 42, my + Math.sin(ra) * 42, Math.random() < 0.5 ? "#be2edd" : "#ff85a2", 3.4, Math.cos(ra) * 0.6, Math.sin(ra) * 0.6 - 0.5, 28);
+  }
+};
+</script>
+<script>
+IdleCompanions.registry["sk_exq_energy_tree"] = function(ctx, mx, my, t, sys) {
+  // 1. 双层逆向旋转的太初建木生命年轮阵
+  ctx.strokeStyle = "rgba(0, 255, 136, 0.55)";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(mx, my, 44, t, t + Math.PI * 1.65);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255, 215, 0, 0.5)";
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.arc(mx, my, 32, -t * 1.5, -t * 1.5 + Math.PI * 1.5);
+  ctx.stroke();
+
+  // 2. 四枚环绕飞舞的翠金建木灵叶与原核晶珠
+  for (let i = 0; i < 4; i++) {
+    const ang = t * 1.35 + (i * Math.PI) / 2;
+    const lx = mx + Math.cos(ang) * 40;
+    const ly = my + Math.sin(ang) * 40;
+
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(ang + Math.PI / 4);
+    ctx.fillStyle = i % 2 === 0 ? "#00ff88" : "#a7f3d0";
+    ctx.strokeStyle = "#ffd700";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.quadraticCurveTo(7, 0, 0, 10);
+    ctx.quadraticCurveTo(-7, 0, 0, -10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 3. 缓缓升腾的翠金生命萤火粒子
+  if (Math.random() < 0.55) {
+    const ra = Math.random() * Math.PI * 2;
+    sys.spawnTrail(mx + Math.cos(ra) * 35, my + Math.sin(ra) * 35, Math.random() < 0.6 ? "#00ff88" : "#ffd700", 3.2, (Math.random() - 0.5) * 0.7, -0.9 - Math.random() * 0.5, 36);
+  }
+};
+</script>
+<script>
+IdleCompanions.registry["sk_exq_worlds_end"] = function(ctx, mx, my, t, sys) {
+  // 1. 鼠标外围极光天青与彼岸星粉双色时空星轨
+  ctx.strokeStyle = "rgba(0, 242, 254, 0.6)";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.ellipse(mx, my, 48, 22, t * 0.7, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255, 133, 162, 0.55)";
+  ctx.beginPath();
+  ctx.ellipse(mx, my, 48, 22, -t * 0.7, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 2. 六面环绕旋转、内部镶嵌黄金菱核的水晶折跃棱镜
+  const prismCols = ["#00f2fe", "#ffd700", "#ff85a2", "#a29bfe", "#00ff88", "#ffffff"];
+  for (let i = 0; i < 6; i++) {
+    const ang = t * 1.5 + (i * Math.PI) / 3;
+    const px = mx + Math.cos(ang) * 44;
+    const py = my + Math.sin(ang) * 44;
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(t * 2.2 + i);
+    ctx.strokeStyle = prismCols[i];
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -11); ctx.lineTo(7, 0); ctx.lineTo(0, 11); ctx.lineTo(-7, 0);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(0, 0, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 3. 散落七彩世界尽头极光星屑
+  if (Math.random() < 0.6) {
+    const ra = Math.random() * Math.PI * 2;
+    const col = prismCols[Math.floor(Math.random() * prismCols.length)];
+    sys.spawnTrail(mx + Math.cos(ra) * 40, my + Math.sin(ra) * 40, col, 3.2, (Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 1.1, 30);
+  }
+};
+</script>
 
 </body>
 </html>
