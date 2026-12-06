@@ -8129,6 +8129,484 @@ OnlinePVP.onMsg = function(msg) {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   1. 联机抽卡完全独立隔离 + 战斗/抽卡/结算全阶段防切屏退出锁
+   ========================================================================== */
+const MatchGuard = {
+  locked: false,
+  isForceQuit: false,
+  isSurrender: false,
+
+  setLock(flag) {
+    this.locked = Boolean(flag);
+    document.querySelectorAll("#global-navbar .nav-btn, #global-navbar button").forEach(btn => {
+      if (btn.id === "nav-btn-creator") return; // 保留 Creator 最高权限紧急入口
+      btn.disabled = this.locked;
+      btn.style.opacity = this.locked ? "0.38" : "1";
+      btn.style.pointerEvents = this.locked ? "none" : "auto";
+    });
+  },
+
+  canLeaveCurrentScreen() {
+    if (!this.locked) return true;
+    Game.toast("⚔️ 对局进行中（含选命格与结算），请先完成对局或点击右上角【强制退出/投降】！");
+    return false;
+  }
+};
+
+// 拦截一切页面跳转接口，防止在选命格、战斗中或结算完成前切到其他页面
+const _guardNavTo = Game.navTo.bind(Game);
+Game.navTo = function(screenId) {
+  const curScreen = document.querySelector(".screen.active")?.id || "";
+  if (MatchGuard.locked && screenId !== curScreen && screenId !== "screen-battle" && screenId !== "screen-draft") {
+    return Game.toast("⛔ 竞技铁律：对局与结算未结束前禁止离开战场！");
+  }
+  _guardNavTo(screenId);
+};
+
+// 彻底重写联机抽卡池分发：房主绝不发送自己的卡池给挑战者，双端完全各自独立随机抽取！
+(function isolateOnlineDraft() {
+  function draw3(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a.slice(0, 3);
+  }
+
+  const _origSend = OnlinePVP.send.bind(OnlinePVP);
+  OnlinePVP.send = function(data) {
+    if (data && data.type === "DRAFT_POOL_SYNC") {
+      // 剥离房主的卡池，仅同步模式与双方名片，确保双端100%独立抽卡
+      const cleanSync = {
+        type: "DRAFT_POOL_SYNC",
+        mode: data.mode,
+        hostProf: data.hostProf,
+        clientProf: data.clientProf
+      };
+      return _origSend(cleanSync);
+    }
+    _origSend(data);
+  };
+
+  const _origOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+  OnlinePVP.onMsg = function(msg) {
+    if (msg && msg.type === "DRAFT_POOL_SYNC" && !this.isHost) {
+      if (this._draftInitialized) return; // 防止重复包覆盖已选内容
+      this._draftInitialized = true;
+      this.active = true;
+      this.mode = msg.mode || "STANDARD";
+      const pD = draw3(DESTINIES), pS = draw3(SPEC_POOL), pU = draw3(ULT_POOL);
+      Game.draftState = {
+        isOnline: true,
+        mode: this.mode,
+        poolD: pD, poolS: pS, poolU: pU,
+        chosen: { d: pD[0], s: pS[0], u: pU[0] },
+        hostProf: msg.hostProf || { nick: "房主", title: "初入演武场" },
+        clientProf: { nick: DeviceProfile.data.nickname, title: DeviceProfile.data.equippedTitle }
+      };
+      MatchGuard.setLock(true);
+      Game.closeModals();
+      Game.navTo("screen-draft");
+      if (typeof Game.renderDraft === "function") Game.renderDraft();
+      return;
+    }
+    _origOnMsg(msg);
+  };
+
+  const _origJoin = OnlinePVP.joinRoom.bind(OnlinePVP);
+  OnlinePVP.joinRoom = function(code) {
+    this._draftInitialized = false;
+    _origJoin(code);
+  };
+})();
+
+// 锁定选命格与开战全流程
+const _guardStartDraft = Game.startDraft.bind(Game);
+Game.startDraft = function(mode, isOnline = false) {
+  MatchGuard.isForceQuit = false;
+  MatchGuard.isSurrender = false;
+  MatchGuard.setLock(true);
+  _guardStartDraft(mode, isOnline);
+};
+
+const _guardStartSandbox = Game.startSandbox.bind(Game);
+Game.startSandbox = function() {
+  MatchGuard.isForceQuit = false;
+  MatchGuard.isSurrender = false;
+  MatchGuard.setLock(true);
+  _guardStartSandbox();
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 信誉分（0-100 · 每10分一变SVG）& 信誉星级（1-7星 · -1500至12000经验）引擎
+   ========================================================================== */
+const CreditSystem = {
+  STAR_TIERS: [
+    { star: 1, minExp: -1500, dailyCap: 3, bright: 0.35, col: "#64748b", name: "一星·晦暗" },
+    { star: 2, minExp: -500,  dailyCap: 3, bright: 0.50, col: "#94a3b8", name: "二星·微尘" },
+    { star: 3, minExp: 0,     dailyCap: 5, bright: 0.68, col: "#38bdf8", name: "三星·澄明" },
+    { star: 4, minExp: 1000,  dailyCap: 5, bright: 0.80, col: "#2ecc71", name: "四星·清辉" },
+    { star: 5, minExp: 3000,  dailyCap: 6, bright: 0.90, col: "#a29bfe", name: "五星·璀璨" },
+    { star: 6, minExp: 5000,  dailyCap: 6, bright: 0.96, col: "#ffd700", name: "六星·耀世" },
+    { star: 7, minExp: 10000, dailyCap: 7, bright: 1.00, col: "#ff007f", name: "七星·至臻" }
+  ],
+
+  ensureData() {
+    const d = DeviceProfile.data;
+    if (d.creditScore === undefined) d.creditScore = 100;
+    if (d.creditExp === undefined) d.creditExp = 0; // 初始 3 星 0 经验
+    if (!d.creditMonth) d.creditMonth = this.getMonthKey();
+    if (d.monthlyForceQuits === undefined) d.monthlyForceQuits = 0;
+    if (!d.creditDay) d.creditDay = this.getDayKey();
+    if (d.dailyRecovered === undefined) d.dailyRecovered = 0;
+    this.processDailyRecovery();
+    return d;
+  },
+
+  getMonthKey() {
+    const dt = new Date();
+    return `${dt.getFullYear()}-${dt.getMonth() + 1}`;
+  },
+
+  getDayKey() {
+    const dt = new Date();
+    return `${dt.getFullYear()}-${dt.getMonth() + 1}-${dt.getDate()}`;
+  },
+
+  getScore() {
+    return Math.max(0, Math.min(100, Math.floor(this.ensureData().creditScore)));
+  },
+
+  getExp() {
+    return Math.max(-1500, Math.min(12000, Math.floor(this.ensureData().creditExp)));
+  },
+
+  getStarInfo(exp = this.getExp()) {
+    let cur = this.STAR_TIERS[0];
+    for (const t of this.STAR_TIERS) {
+      if (exp >= t.minExp) cur = t;
+    }
+    return cur;
+  },
+
+  // 每日跨天自动恢复信誉分（严格防刷分：记录今日已恢复额度，掉星后若超新星级上限则今日不再恢复）
+  processDailyRecovery() {
+    const d = DeviceProfile.data;
+    const today = this.getDayKey();
+    const curMonth = this.getMonthKey();
+
+    if (d.creditMonth !== curMonth) {
+      d.creditMonth = curMonth;
+      d.monthlyForceQuits = 0;
+    }
+
+    if (d.creditDay !== today) {
+      d.creditDay = today;
+      d.dailyRecovered = 0;
+    }
+
+    const score = Math.max(0, Math.min(100, Number(d.creditScore ?? 100)));
+    const starInfo = this.getStarInfo(Number(d.creditExp ?? 0));
+    const remainQuota = Math.max(0, starInfo.dailyCap - (d.dailyRecovered || 0));
+
+    if (score < 100 && remainQuota > 0) {
+      const add = Math.min(100 - score, remainQuota);
+      d.creditScore = score + add;
+      d.dailyRecovered = (d.dailyRecovered || 0) + add;
+      DeviceProfile.save();
+    }
+  },
+
+  // 扣除信誉分，并同步扣除 10 倍星级经验（经验跌破阈值时自动降星，触发防刷分校验）
+  deductCredit(pts, isForceQuitPenalty = false) {
+    const d = this.ensureData();
+    const loss = Math.max(1, Math.floor(pts));
+    d.creditScore = Math.max(0, d.creditScore - loss);
+    d.creditExp = Math.max(-1500, d.creditExp - loss * 10);
+    if (isForceQuitPenalty) {
+      d.monthlyForceQuits = (d.monthlyForceQuits || 0) + 1;
+    }
+    const newStar = this.getStarInfo(d.creditExp);
+    DeviceProfile.save();
+    this.renderHomeWidget();
+    Game.toast(`⚠️ 信誉分 -${loss}（当前 ${d.creditScore} 分 · 经验 -${loss * 10}，当前 ${newStar.star} 星）`);
+  },
+
+  // 满信誉分（100分）时完整打完一局且未投降/强退，增加 10 点星级经验（上限 12000）
+  rewardCleanMatch() {
+    const d = this.ensureData();
+    if (d.creditScore >= 100 && !MatchGuard.isForceQuit && !MatchGuard.isSurrender) {
+      const oldStar = this.getStarInfo(d.creditExp);
+      d.creditExp = Math.min(12000, d.creditExp + 10);
+      const newStar = this.getStarInfo(d.creditExp);
+      DeviceProfile.save();
+      this.renderHomeWidget();
+      if (newStar.star > oldStar.star) {
+        Game.toast(`🌟 信誉星级晋升至【${newStar.star}星】！每日可恢复上限提升至 ${newStar.dailyCap} 分！`);
+      }
+    }
+  },
+
+  // 绘制信誉分（0-100 每 10 分一阶，共 11 阶精细矢量盾徽）
+  getScoreSVG(score) {
+    const lv = Math.min(10, Math.floor(score / 10)); // 0 ~ 10
+    const palettes = [
+      { c1: "#334155", c2: "#475569", gem: "#64748b", cracks: 3 }, // 0-9: 破碎黑铁
+      { c1: "#475569", c2: "#64748b", gem: "#94a3b8", cracks: 2 }, // 10-19: 黯淡生铁
+      { c1: "#78350f", c2: "#92400e", gem: "#b45309", cracks: 2 }, // 20-29: 斑驳古铜
+      { c1: "#9a3412", c2: "#c2410c", gem: "#ea580c", cracks: 1 }, // 30-39: 淬火赤铜
+      { c1: "#1e3a8a", c2: "#2563eb", gem: "#60a5fa", cracks: 1 }, // 40-49: 寒渊精钢
+      { c1: "#0f766e", c2: "#14b8a6", gem: "#5eead4", cracks: 0 }, // 50-59: 碧波翡翠
+      { c1: "#0369a1", c2: "#00f2fe", gem: "#ffffff", cracks: 0 }, // 60-69: 苍穹琉璃
+      { c1: "#6d28d9", c2: "#a855f7", gem: "#f0abfc", cracks: 0 }, // 70-79: 紫极星晶
+      { c1: "#b45309", c2: "#ffd700", gem: "#fef08a", cracks: 0 }, // 80-89: 鎏金圣盾
+      { c1: "#be185d", c2: "#ffd700", gem: "#ffffff", cracks: 0 }, // 90-99: 绯金神冕
+      { c1: "#ff007f", c2: "#ffd700", gem: "#00f2fe", cracks: 0 }  // 100: 至臻创世圣徽
+    ];
+    const p = palettes[lv];
+    const wings = lv >= 6 ? `<path d="M2 10 L8 13 L6 20 L16 18 L26 20 L24 13 L30 10 L21 9 L16 3 L11 9 Z" fill="${p.c2}" opacity="0.55"/>` : "";
+    const halo = lv === 10 ? `<circle cx="16" cy="16" r="15" fill="none" stroke="#ffd700" stroke-width="1.3" stroke-dasharray="4 2" class="em-spin32-cw"/>` : "";
+    const crackPath = p.cracks > 0 ? `<path d="M12 7 L16 14 L13 18 L17 24" fill="none" stroke="#090d16" stroke-width="1.6"/>` : "";
+    return `<svg class="rank-svg" viewBox="0 0 32 32">
+      ${halo}${wings}
+      <path d="M16 3 L27 8 V16 C27 23 16 29 16 29 C16 29 5 23 5 16 V8 Z" fill="${p.c1}" stroke="${p.c2}" stroke-width="1.8"/>
+      <polygon points="16,9 21,16 16,23 11,16" fill="${p.gem}"/>
+      ${crackPath}
+    </svg>`;
+  },
+
+  // 绘制信誉星级统一皇冠星盘图标（上方点亮 1-7 颗实体星，星级越高色彩越璀璨）
+  getStarSVG(starInfo) {
+    const s = starInfo.star;
+    const col = starInfo.col;
+    let starsHtml = "";
+    for (let i = 0; i < s; i++) {
+      const ang = -Math.PI / 2 + (i - (s - 1) / 2) * 0.42;
+      const sx = 16 + Math.cos(ang) * 12.5;
+      const sy = 15 + Math.sin(ang) * 12.5;
+      starsHtml += `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="1.7" fill="${s >= 5 ? "#ffd700" : col}"/>`;
+    }
+    return `<svg class="rank-svg" style="opacity:${starInfo.bright};filter:${s >= 5 ? `drop-shadow(0 0 6px ${col})` : "none"};" viewBox="0 0 32 32">
+      ${starsHtml}
+      <polygon points="16,9 24,18 16,28 8,18" fill="${col}44" stroke="${col}" stroke-width="1.7"/>
+      <circle cx="16" cy="18" r="3.4" fill="${s >= 4 ? "#ffffff" : col}"/>
+    </svg>`;
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   3. 演武大厅右上角信誉徽章 + 战斗右上角【强制退出/投降】 + 三级模式禁制拦截
+   ========================================================================== */
+// 1. 在演武大厅主页面右上角挂载【信誉分 & 信誉星级】专属双徽章
+CreditSystem.renderHomeWidget = function() {
+  const menuScreen = document.getElementById("screen-menu");
+  if (!menuScreen) return;
+  menuScreen.style.position = "relative";
+
+  let box = document.getElementById("menu-credit-corner");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "menu-credit-corner";
+    box.style.cssText = "position:absolute;top:12px;right:14px;z-index:20;display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:12px;background:rgba(9,13,22,0.86);border:1px solid rgba(255,215,0,0.28);backdrop-filter:blur(10px);flex-wrap:wrap;";
+    menuScreen.appendChild(box);
+  }
+
+  const score = this.getScore();
+  const exp = this.getExp();
+  const st = this.getStarInfo(exp);
+  const d = DeviceProfile.data;
+  const remain = Math.max(0, st.dailyCap - (d.dailyRecovered || 0));
+
+  let banTip = "✔ 全部竞技模式畅通";
+  if (score <= 25) banTip = "⛔ 禁制：禁止一切多人联机";
+  else if (score <= 60) banTip = "⛔ 禁制：禁止排位与巅峰对决";
+  else if (score <= 95) banTip = "⚠️ 禁制：禁止巅峰对决";
+
+  const scoreTT = `信誉分：${score} / 100 分｜${banTip}｜本月强退：${d.monthlyForceQuits || 0} 次`;
+  const starTT = `信誉星级：${st.star}星 (${st.name})｜经验：${exp} / 12000｜每日上限恢复 ${st.dailyCap} 分（今日剩余可恢复 ${remain} 分）`;
+
+  box.innerHTML = `
+    <span class="rank-pill" style="color:${score >= 96 ? "#ffd700" : (score > 60 ? "#00f2fe" : "#ff6b81")};" title="${scoreTT}">
+      ${this.getScoreSVG(score)}<span>信誉 ${score}</span>
+    </span>
+    <span class="peak-pill" style="color:${st.col};" title="${starTT}">
+      ${this.getStarSVG(st)}<span>${st.star}星 (${exp})</span>
+    </span>`;
+};
+
+// 2. 战斗顶部栏右上角注入【第1回合：强制退出】/【第2回合起：投降】动态按钮
+const _creditRenderBattle = Game.renderBattle.bind(Game);
+Game.renderBattle = function() {
+  _creditRenderBattle();
+  const ctrl = document.getElementById("battle-ctrl");
+  if (!ctrl) return;
+  const rightArea = ctrl.children[1] || ctrl;
+
+  const isFirstRound = (this.rnd || 1) <= 1;
+  // 联机状态下若本回合已点确认出招正在等待对手结算，禁止中途点击投降防止回合状态撕裂
+  const waitingOnlineRes = OnlinePVP && OnlinePVP.active && OnlinePVP.myTurnLock;
+
+  const btnHtml = isFirstRound
+    ? `<button id="btn-match-exit" class="btn btn-red" onclick="CreditSystem.promptForceQuit()">🚪 强制退出</button>`
+    : `<button id="btn-match-surrender" class="btn btn-red" ${waitingOnlineRes ? "disabled title='请等待当前回合结算完毕后再操作'" : ""} onclick="CreditSystem.promptSurrender()">🏳️ 投降</button>`;
+
+  rightArea.insertAdjacentHTML("beforeend", btnHtml);
+};
+
+// 第一回合强制退出确认与结算（本月第1次-3分，第2次-4分，第3次-5分累加，双方不加表现分与熟练度）
+CreditSystem.promptForceQuit = function() {
+  if ((Game.rnd || 1) > 1) return Game.renderBattle();
+  const d = this.ensureData();
+  const nextPenalty = 3 + (d.monthlyForceQuits || 0);
+  const box = document.getElementById("modal-uni-box");
+  box.innerHTML = `
+    <h2 style="color:#ff4757;text-align:center;">🚪 确认第 1 回合强制退出？</h2>
+    <p style="text-align:center;color:#cbd5e1;line-height:1.7;">
+      本月已强制退出 <b style="color:#ffd700;">${d.monthlyForceQuits || 0}</b> 次，本次强退将扣除 <b style="color:#ff4757;font-size:18px;">${nextPenalty} 分</b> 信誉分（并扣除 ${nextPenalty * 10} 星级经验）。<br>
+      <span style="color:#94a3b8;font-size:12px;">强制退出后，双方本局均不会增加武器真实评分表现分与双人实战熟练度。</span>
+    </p>
+    <div style="display:flex;gap:12px;justify-content:center;">
+      <button class="btn btn-red" onclick="CreditSystem.executeForceQuit(${nextPenalty})">确认强制退出 (-${nextPenalty}分)</button>
+      <button class="btn" onclick="Game.closeModals()">返回对局</button>
+    </div>`;
+  document.getElementById("modal-universal").classList.add("open");
+};
+
+CreditSystem.executeForceQuit = function(penalty) {
+  MatchGuard.isForceQuit = true;
+  this.deductCredit(penalty, true);
+  if (OnlinePVP && OnlinePVP.active) {
+    OnlinePVP.send({ type: "OPP_FORCE_QUIT" });
+    OnlinePVP.active = false;
+  }
+  ProficiencySystem.resetMatchTracker();
+  MatchGuard.setLock(false);
+  Game.closeModals();
+  Game.navTo("screen-menu");
+};
+
+// 第二回合起投降确认与结算（每次固定-1分不累加，按上一回合结束状态与评分结算）
+CreditSystem.promptSurrender = function() {
+  if ((Game.rnd || 1) <= 1) return;
+  if (OnlinePVP && OnlinePVP.active && OnlinePVP.myTurnLock) {
+    return Game.toast("⏳ 当前回合正在结算中，请等待回合结算完毕后再点击投降！");
+  }
+  const box = document.getElementById("modal-uni-box");
+  box.innerHTML = `
+    <h2 style="color:#ff9f43;text-align:center;">🏳️ 确认发起投降？</h2>
+    <p style="text-align:center;color:#cbd5e1;line-height:1.7;">
+      投降将扣除 <b style="color:#ff9f43;font-size:18px;">1 分</b> 信誉分（及 10 点星级经验，不累加）。<br>
+      <span style="color:#94a3b8;font-size:12px;">系统将严格按照【上一回合（第 ${Math.max(1, Game.rnd - 1)} 回合）结束状态】结算双方胜负、评分、真实评分与熟练度。</span>
+    </p>
+    <div style="display:flex;gap:12px;justify-content:center;">
+      <button class="btn btn-red" onclick="CreditSystem.executeSurrender()">确认投降 (-1分)</button>
+      <button class="btn" onclick="Game.closeModals()">继续战斗</button>
+    </div>`;
+  document.getElementById("modal-universal").classList.add("open");
+};
+
+CreditSystem.executeSurrender = function() {
+  MatchGuard.isSurrender = true;
+  this.deductCredit(1, false);
+  Game.closeModals();
+  // 回退至上一回合结束时的回合号进行结算
+  Game.rnd = Math.max(1, (Game.rnd || 2) - 1);
+  if (OnlinePVP && OnlinePVP.active) {
+    OnlinePVP.send({ type: "OPP_SURRENDER", prevRnd: Game.rnd });
+    const gained = ProficiencySystem.finalizePVPMatch(false);
+    Game.endMatch(false, `🏳️ 我方选择投降（按第 ${Game.rnd} 回合状态结算${gained > 0 ? ` · 熟练度 +${gained}` : ""}）`);
+    OnlinePVP.active = false;
+  } else {
+    Game.endMatch(false, `🏳️ 我方选择投降（按第 ${Game.rnd} 回合状态结算）`);
+  }
+};
+
+// 监听对手强退或投降消息
+const _creditOnlineMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+OnlinePVP.onMsg = function(msg) {
+  if (msg && msg.type === "OPP_FORCE_QUIT") {
+    this.active = false;
+    ProficiencySystem.resetMatchTracker();
+    MatchGuard.setLock(false);
+    Game.closeModals();
+    Game.toast("🚪 对手已第1回合强制退出，本局作废（双方不计表现分与熟练度）！");
+    Game.navTo("screen-menu");
+    return;
+  }
+  if (msg && msg.type === "OPP_SURRENDER") {
+    Game.rnd = Math.max(1, msg.prevRnd || Game.rnd);
+    const gained = ProficiencySystem.finalizePVPMatch(true);
+    Game.endMatch(true, `🏆 对手已投降（按第 ${Game.rnd} 回合状态结算${gained > 0 ? ` · 熟练度 +${gained}` : ""}）`);
+    this.active = false;
+    return;
+  }
+  _creditOnlineMsg(msg);
+};
+
+// 3. 战后结算拦截：强退作废不计表现分；正常完赛或投降结算完毕后才解除页面锁定并奖励信誉经验
+const _creditEndMatch = Game.endMatch.bind(Game);
+Game.endMatch = function(p1Won, lastMsg) {
+  if (MatchGuard.isForceQuit) {
+    MatchGuard.setLock(false);
+    return;
+  }
+  if (!MatchGuard.isSurrender) {
+    CreditSystem.rewardCleanMatch();
+  }
+  _creditEndMatch(p1Won, lastMsg);
+
+  // 确保战后结算弹窗出来后，只有点击弹窗内的【返回演武大厅】才解除对局锁定
+  const bindUnlock = setInterval(() => {
+    const box = document.getElementById("modal-uni-box");
+    if (box && document.getElementById("modal-universal").classList.contains("open")) {
+      clearInterval(bindUnlock);
+      box.querySelectorAll("button").forEach(b => {
+        if (b.textContent.includes("返回演武大厅")) {
+          const origClick = b.onclick;
+          b.onclick = function() {
+            MatchGuard.setLock(false);
+            if (origClick) origClick.call(this);
+          };
+        }
+      });
+    }
+  }, 150);
+};
+
+// 4. 三级信誉分模式禁制校验（≤95禁巅峰 / ≤60禁排位 / ≤25禁联机）
+const _creditCreateRoom = OnlinePVP.createRoom.bind(OnlinePVP);
+OnlinePVP.createRoom = function() {
+  const score = CreditSystem.getScore();
+  const mode = document.getElementById("online-mode-sel")?.value || "STANDARD";
+  if (score <= 25) return Game.toast(`⛔ 信誉分过低（${score}分 ≤ 25），已禁止一切多人联机！`);
+  if (score <= 60 && (mode === "RANKED" || mode === "PEAK")) return Game.toast(`⛔ 信誉分不足（${score}分 ≤ 60），禁止开启排位赛与巅峰对决！`);
+  if (score <= 95 && mode === "PEAK") return Game.toast(`⚠️ 信誉分不足（${score}分 ≤ 95），禁止开启巅峰对决！`);
+  _creditCreateRoom();
+};
+
+const _creditJoinRoom = OnlinePVP.joinRoom.bind(OnlinePVP);
+OnlinePVP.joinRoom = function(code) {
+  const score = CreditSystem.getScore();
+  if (score <= 25) return Game.toast(`⛔ 信誉分过低（${score}分 ≤ 25），已禁止加入多人联机！`);
+  _creditJoinRoom(code);
+};
+
+// 同步初始化渲染演武大厅右上角信誉组件
+const _creditSyncTopBar = Game.syncTopBar.bind(Game);
+Game.syncTopBar = function() {
+  _creditSyncTopBar();
+  CreditSystem.renderHomeWidget();
+};
+window.addEventListener("DOMContentLoaded", () => {
+  CreditSystem.ensureData();
+  CreditSystem.renderHomeWidget();
+});
+</script>
 
 </body>
 </html>
