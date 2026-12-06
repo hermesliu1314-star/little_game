@@ -7883,6 +7883,124 @@ IdleCompanions.registry["sk_exq_worlds_end"] = function(ctx, mx, my, t, sys) {
   }
 };
 </script>
+<script>
+/* ==========================================================================
+   联机握手必达修复：双端心跳敲门重发 + QoS 1 必达信令，彻底解决房主卡在房间弹窗
+   ========================================================================== */
+Object.assign(OnlinePVP, {
+  knockTimer: null,
+  draftSyncTimer: null,
+
+  clearTimers() {
+    clearInterval(this.knockTimer);
+    clearInterval(this.draftSyncTimer);
+    this.knockTimer = null;
+    this.draftSyncTimer = null;
+  },
+
+  send(data) {
+    if (this.client && this.client.connected && this.topic) {
+      this.client.publish(this.topic, JSON.stringify({ sender: this.role, data }), { qos: 1 });
+    }
+  },
+
+  createRoom() {
+    this.clearTimers();
+    this.mode = document.getElementById("online-mode-sel").value;
+    if (this.mode === "PEAK") {
+      const myStars = Number(DeviceProfile.data.rankStars || 0);
+      if (myStars < RankConfig.getBaseTotalStars()) {
+        return Game.toast("⛔ 无法开启巅峰对决！需达到【曜阳】段位（93★）！");
+      }
+    }
+    const code = String(Math.floor(1000 + Math.random() * 9000));
+    this.code = code;
+    this.role = "host";
+    this.isHost = true;
+    this.active = false;
+    this.topic = `gods_epoch_v10/room/${code}`;
+    document.getElementById("online-host-code").textContent = "正在连接公网联机频道...";
+
+    this.connectBroker(() => {
+      this.client.subscribe(this.topic, { qos: 1 }, () => {
+        document.getElementById("online-host-code").innerHTML =
+          `房间号：<span style="font-size:28px;color:#ffd700;letter-spacing:4px;">${code}</span> （公网直连已就绪，等待挑战者输入加入...）`;
+      });
+    });
+  },
+
+  joinRoom(code) {
+    this.clearTimers();
+    code = (code || "").trim();
+    if (code.length !== 4) return Game.toast("请输入 4 位数字房间号！");
+    this.code = code;
+    this.role = "client";
+    this.isHost = false;
+    this.active = false;
+    this.topic = `gods_epoch_v10/room/${code}`;
+    Game.toast("正在敲门连接房间 " + code + " ...");
+
+    this.connectBroker(() => {
+      this.client.subscribe(this.topic, { qos: 1 }, () => {
+        const knockPayload = {
+          type: "JOIN_INFO",
+          nick: DeviceProfile.data.nickname,
+          title: DeviceProfile.data.equippedTitle,
+          fp: DeviceProfile.fingerprint,
+          rankStars: Number(DeviceProfile.data.rankStars || 0)
+        };
+        // 立即敲门，并每秒重发一次敲门信令，直到收到房主的 DRAFT_POOL_SYNC 确认！
+        this.send(knockPayload);
+        this.knockTimer = setInterval(() => {
+          if (this.active) {
+            this.clearTimers();
+          } else {
+            this.send(knockPayload);
+          }
+        }, 1000);
+      });
+    });
+  }
+});
+
+// 增强消息监听：房主收到敲门后立即关闭房间弹窗、广播抽卡池并进入选命格界面；挑战者收到抽卡池后停止敲门并进入选命格
+const _fixHandshakeOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+OnlinePVP.onMsg = function(msg) {
+  if (!msg || !msg.type) return;
+
+  if (msg.type === "JOIN_INFO" && this.isHost) {
+    if (!this.active) {
+      this.active = true;
+      Game.closeModals();
+      Game.toast(`🌐 挑战者【${msg.nick || "远方弈者"}】已连入房间！同步进入抽卡...`);
+    }
+    _fixHandshakeOnMsg(msg);
+    // 连续补发两次抽卡池数据包，确保 iPad 100% 收到
+    setTimeout(() => {
+      if (Game.draftState && Game.draftState.isOnline) {
+        this.send({
+          type: "DRAFT_POOL_SYNC",
+          mode: this.mode,
+          poolD: Game.draftState.poolD,
+          poolS: Game.draftState.poolS,
+          poolU: Game.draftState.poolU,
+          hostProf: { nick: DeviceProfile.data.nickname, title: DeviceProfile.data.equippedTitle },
+          clientProf: Game.draftState.clientProf
+        });
+      }
+    }, 350);
+    return;
+  }
+
+  if (msg.type === "DRAFT_POOL_SYNC" && !this.isHost) {
+    this.active = true;
+    this.clearTimers();
+    Game.closeModals();
+  }
+
+  _fixHandshakeOnMsg(msg);
+};
+</script>
 
 </body>
 </html>
