@@ -8046,6 +8046,89 @@ OnlinePVP.onMsg = function(msg) {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   联机独立随机卡池补丁：确保房主与挑战者各自抽取完全独立的随机命格与双天赋
+   ========================================================================== */
+(function fixIndependentDraftPools() {
+  function pickRandom3(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, 3);
+  }
+
+  // 挑战者每次加入新房间时重置独立抽卡标记
+  const _origJoin = OnlinePVP.joinRoom.bind(OnlinePVP);
+  OnlinePVP.joinRoom = function(code) {
+    this._clientPoolRolled = false;
+    _origJoin(code);
+  };
+
+  // 挑战者收到同步进入抽卡信号后，立即在本地独立随机抽取属于自己的 3 命格 + 3 天赋 + 3 奥义
+  const _origDraftOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+  OnlinePVP.onMsg = function(msg) {
+    _origDraftOnMsg(msg);
+    if (msg && msg.type === "DRAFT_POOL_SYNC" && !this.isHost && !this._clientPoolRolled) {
+      this._clientPoolRolled = true;
+      if (Game.draftState) {
+        const newD = pickRandom3(DESTINIES);
+        const newS = pickRandom3(SPEC_POOL);
+        const newU = pickRandom3(ULT_POOL);
+        Game.draftState.poolD = newD;
+        Game.draftState.poolS = newS;
+        Game.draftState.poolU = newU;
+        if (Game.draftState.chosen) {
+          Game.draftState.chosen = { d: newD[0], s: newS[0], u: newU[0] };
+        }
+        if (typeof Game.renderDraft === "function") {
+          Game.renderDraft();
+        }
+      }
+    }
+  };
+})();
+</script>
+<script>
+/* ==========================================================================
+   纯净巡礼补丁：关闭战前巡礼的自动全屏特效与终结技预览按钮
+   ========================================================================== */
+(function cleanShowcaseVFX() {
+  // 1. 屏蔽战前巡礼期间的任何自动特效播放
+  if (typeof BroadcastBanner !== "undefined") {
+    BroadcastBanner.playIntro = function(skinId) {
+      const spec = ExqSpecials[skinId];
+      if (spec && typeof spec.playSound === "function") {
+        try { spec.playSound(); } catch (e) {}
+      }
+    };
+  }
+
+  // 2. 拦截巡礼渲染，清除卡片底部的“演武预览 / 10秒终结技”动画按钮，仅保留纯净信息与音效试听
+  if (typeof SkinShowcase !== "undefined" && typeof SkinShowcase.render === "function") {
+    const _prevRender = SkinShowcase.render.bind(SkinShowcase);
+    SkinShowcase.render = function() {
+      _prevRender();
+      if (typeof VFX !== "undefined" && typeof VFX.clearAll === "function") {
+        VFX.clearAll();
+      }
+      document.querySelectorAll("#modal-uni-box .card-foot").forEach(foot => {
+        foot.querySelectorAll("button").forEach(btn => {
+          const txt = btn.textContent || "";
+          if (txt.includes("预览") || txt.includes("终结") || txt.includes("画卷")) {
+            btn.remove();
+          }
+        });
+        if (!foot.innerHTML.trim()) {
+          foot.innerHTML = `<span style="color:#94a3b8;font-size:11.5px;">已装配战局涂装</span>`;
+        }
+      });
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
