@@ -4258,6 +4258,236 @@ CreatorSystem.renderDashboard = function(tab = this.tab) {
   }
 };
 </script>
+<style>
+/* ==========================================================================
+   全息深空玻璃拟态悬浮详解浮窗（替代原生浏览器小白框）
+   ========================================================================== */
+#holo-tooltip {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  width: min(330px, 88vw);
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(9, 14, 26, 0.96);
+  border: 1.5px solid var(--tt-col, #ffd700);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.78), 0 0 16px rgba(255, 215, 0, 0.22);
+  backdrop-filter: blur(14px);
+  color: #f1f5f9;
+  font-size: 12.5px;
+  line-height: 1.55;
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+#holo-tooltip.show {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.tt-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  font-weight: 900;
+  font-size: 14px;
+  color: var(--tt-col, #ffd700);
+}
+.tt-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--tt-col, #ffd700);
+  color: var(--tt-col, #ffd700);
+}
+.tt-lore {
+  font-style: italic;
+  color: #94a3b8;
+  font-size: 11.5px;
+  margin-bottom: 6px;
+}
+.tt-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-top: 3px;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   全息悬浮详解引擎 (HoloTooltip)：自动解析段位、巅峰、称号、熟练度及通用提示
+   ========================================================================== */
+const HoloTooltip = {
+  el: null,
+  activeTarget: null,
+
+  init() {
+    this.el = document.createElement("div");
+    this.el.id = "holo-tooltip";
+    document.body.appendChild(this.el);
+
+    document.addEventListener("pointerover", (e) => {
+      const target = e.target.closest(".rank-pill, .peak-pill, .title-pill, .prof-badge, [title], [data-tt]");
+      if (!target) return;
+      // 剥离原生 title 属性转为 data-tt，彻底消灭系统丑陋小白框
+      if (target.hasAttribute("title")) {
+        target.setAttribute("data-tt", target.getAttribute("title"));
+        target.removeAttribute("title");
+      }
+      this.activeTarget = target;
+      this.showFor(target, e.clientX, e.clientY);
+    });
+
+    document.addEventListener("pointermove", (e) => {
+      if (this.activeTarget && this.el.classList.contains("show")) {
+        this.positionAt(e.clientX, e.clientY);
+      }
+    });
+
+    document.addEventListener("pointerout", (e) => {
+      if (this.activeTarget && !this.activeTarget.contains(e.relatedTarget)) {
+        this.hide();
+      }
+    });
+  },
+
+  hide() {
+    this.activeTarget = null;
+    if (this.el) this.el.classList.remove("show");
+  },
+
+  positionAt(x, y) {
+    const pad = 14;
+    const rect = this.el.getBoundingClientRect();
+    let left = x + 16;
+    let top = y + 18;
+    if (left + rect.width > window.innerWidth - pad) left = Math.max(pad, x - rect.width - 14);
+    if (top + rect.height > window.innerHeight - pad) top = Math.max(pad, y - rect.height - 14);
+    this.el.style.left = left + "px";
+    this.el.style.top = top + "px";
+  },
+
+  buildRichContent(target) {
+    const rawText = (target.textContent || "").trim();
+    const fallback = target.getAttribute("data-tt") || "";
+
+    // 1. 解析【排位段位徽章】
+    if (target.classList.contains("rank-pill")) {
+      const tierLore = {
+        "萤火": "“微光虽渺，亦敢与暗夜争辉。” 竞技征途的起点，每小段需 2 颗星。",
+        "晨曦": "“破晓第一缕微光刺破长夜。” 掌握基础攻防节奏，每小段需 3 颗星。",
+        "碎金": "“千淘万漉虽辛苦，吹尽狂沙始到金。” 步入进阶博弈，每小段需 3 颗星。",
+        "琉璃": "“琉璃净澈，映照万象杀机。” 精通资源与身位调度，每小段需 4 颗星。",
+        "皓月": "“清辉满天，冷月无声镇强敌。” 踏入强者殿堂，共 5 小段每段 5 颗星。",
+        "银河": "“星河倾泻，横扫诸天演武场。” 距离巅峰仅一步之遥，共 5 小段每段 5 颗星。",
+        "曜阳": "“烈日凌空，焚尽八荒！” 满 93 星晋升曜阳（0~99星），已获得【巅峰对决】入场资格！",
+        "星寰": "“执掌宇宙星寰，万法归宗！” 曜阳满 100 星后晋升至高星寰序列（100~500+星）！"
+      };
+      const key = Object.keys(tierLore).find(k => rawText.includes(k)) || "萤火";
+      const col = target.style.borderColor || "#ffd700";
+      return {
+        col,
+        html: `
+          <div class="tt-header"><span>🏆 ${rawText}</span><span class="tt-tag">竞技排位段位</span></div>
+          <div class="tt-lore">${tierLore[key]}</div>
+          <div class="tt-row"><span>晋升规则：</span><b style="color:#ffd700;">排位胜 +1★ / 负 -1★</b></div>
+          <div class="tt-row"><span>巅峰资格：</span><b style="color:${key === "曜阳" || key === "星寰" ? "#2ecc71" : "#94a3b8"};">${key === "曜阳" || key === "星寰" ? "✔ 已解锁巅峰对决" : "需晋升【曜阳】解锁"}</b></div>`
+      };
+    }
+
+    // 2. 解析【巅峰对决徽章】
+    if (target.classList.contains("peak-pill")) {
+      const ptsMatch = rawText.match(/(\d+)/);
+      const pts = ptsMatch ? Number(ptsMatch[1]) : 0;
+      const pk = RankConfig.parsePeak(pts);
+      const bonusPct = (WeaponRealPoint.calcRawPeakBonus(pts) * 100).toFixed(2);
+      const peakLore = {
+        "寄世蜉蝣": "“寄蜉蝣于天地，渺沧海之一粟。” 巅峰试炼初启（0~499分）。",
+        "烟水微茫": "“烟水微茫处，初窥大道痕。” 渐悟巅峰博弈（500~999分）。",
+        "朔风吹夜": "“朔风吹寒夜，孤刃破长空。” 历经千锤百炼（1000~1499分）。",
+        "孤舟独钓": "“孤舟蓑笠翁，独钓寒江雪。” 心境沉稳如渊（1500~1999分）。",
+        "北冥沧溟": "“北冥有鱼，化鹏击水三千里。” 步入巅峰上境（2000~2499分）。",
+        "星汉西流": "“星汉灿烂，若出其里。” 战力冠绝群雄（2500~2999分）。",
+        "游于太虚": "“乘云气，御飞龙，而游乎四海之外。” 洞悉万物规律（3000~3499分）。",
+        "大象无形": "“大音希声，大象无形。” 出招已无定式可循（3500~3999分）。",
+        "鸿蒙未判": "“天地玄黄，宇宙鸿蒙。” 触及创世本源之力（4000~4499分）。",
+        "万物玄同": "“挫其锐，解其纷，和其光，同其尘。” 万法归一（4500~4999分）。",
+        "太初有道": "“太初有道，道法自然！” 屹立巅峰之巅（5000~5999分）。"
+      };
+      const lore = pk.isDust
+        ? `“超脱太初，化作宇宙间永恒流转的光尘。” 6000分起每 1000 分晋升一阶（当前 ${pk.title}）！`
+        : (peakLore[pk.title] || "巅峰对决至高境界认证。");
+      return {
+        col: pk.col,
+        html: `
+          <div class="tt-header"><span>👑 ${pk.title} (${pts}分)</span><span class="tt-tag">巅峰对决境界</span></div>
+          <div class="tt-lore">${lore}</div>
+          <div class="tt-row"><span>固定巅峰加成上限：</span><b style="color:#00f2fe;">+${bonusPct}% (永不衰减)</b></div>
+          <div class="tt-row"><span>开启条件：</span><b style="color:#ffd700;">双方均达【曜阳】可战</b></div>`
+      };
+    }
+
+    // 3. 解析【荣耀称号徽章】
+    if (target.classList.contains("title-pill")) {
+      const cleanName = rawText.replace(/^🎖️\s*/, "");
+      const tObj = (typeof TITLES_DB !== "undefined") ? TITLES_DB.find(t => t.name === cleanName) : null;
+      const col = tObj ? tObj.col : "#ffd700";
+      return {
+        col,
+        html: `
+          <div class="tt-header"><span>🎖️ 荣耀称号 · ${cleanName}</span><span class="tt-tag">全局身份徽记</span></div>
+          <div class="tt-lore">“镌刻于诸神殿堂的永恒荣耀，战前巡礼与对决全程亮显。”</div>
+          <div class="tt-row"><span>解锁条件：</span><b style="color:${col};">${tObj ? tObj.cond : "特殊荣耀成就解锁"}</b></div>`
+      };
+    }
+
+    // 4. 解析【武器熟练度矢量徽章】
+    if (target.classList.contains("prof-badge")) {
+      const profLore = {
+        "沉睡未醒": "兵器尚在剑鞘之中沉睡（0 ~ 39,999 熟练值）。",
+        "星火初燃": "兵器初绽锋芒，星火已燃（40,000+ 熟练值）。",
+        "渐入佳境": "人兵合一，招式衔接渐入佳境（320,000+ 熟练值）。",
+        "行云流水": "攻守如行云流水，浑然天成（1,000,000+ 熟练值）。",
+        "疾风骤雨": "攻势如疾风骤雨，令敌窒息（2,200,000+ 熟练值）。",
+        "月白风清": "【动态流月】明月照大江，心境空明（3,200,000+ 熟练值）。",
+        "天衣无缝": "【动态七彩】神兵至高化境，天衣无缝（6,000,000+ 熟练值）。"
+      };
+      const key = Object.keys(profLore).find(k => rawText.includes(k)) || "沉睡未醒";
+      const col = getComputedStyle(target).borderColor || "#00f2fe";
+      return {
+        col,
+        html: `
+          <div class="tt-header"><span>⚔️ 兵器精通 · ${rawText}</span><span class="tt-tag">双人实战熟练度</span></div>
+          <div class="tt-lore">${profLore[key]}</div>
+          <div class="tt-row"><span>结算公式：</span><b style="color:#ffd700;">⌈回合/2⌉ × K × U × 伤害 × 绝杀 (≤500)</b></div>
+          <div class="tt-row"><span>生效范围：</span><b style="color:#2ecc71;">仅限双人联机主动伤害兵器</b></div>`
+      };
+    }
+
+    // 5. 其他带提示元素的深空卡片美化展示
+    return {
+      col: "#00f2fe",
+      html: `<div class="tt-header"><span>✦ 演武详情</span><span class="tt-tag">提示</span></div><div>${fallback}</div>`
+    };
+  },
+
+  showFor(target, x, y) {
+    const info = this.buildRichContent(target);
+    this.el.style.setProperty("--tt-col", info.col);
+    this.el.innerHTML = info.html;
+    this.el.classList.add("show");
+    this.positionAt(x, y);
+  }
+};
+
+window.addEventListener("DOMContentLoaded", () => HoloTooltip.init());
+</script>
 
 </body>
 </html>
