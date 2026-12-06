@@ -4830,6 +4830,566 @@ RankVisuals.renderPeakBadge = function(peakPts = 0) {
   return `<span class="peak-pill ${animCls}" style="color:${pk.col};filter:drop-shadow(0 0 6px ${pk.col});" title="巅峰对决：${pk.pts}分 (${pk.title})">${this.getPeakSVG(pk)}<span>${pk.title}·${pk.pts}</span></span>`;
 };
 </script>
+<style>
+.prof-svg, .rank-svg, .peak-svg { width: 32px !important; height: 32px !important; flex-shrink: 0 !important; overflow: visible !important; }
+@keyframes svgBreath { 0%, 100% { opacity: 0.45; transform: scale(0.96); } 50% { opacity: 1; transform: scale(1.05); } }
+.em-breath { transform-origin: 16px 16px; animation: svgBreath 2.4s ease-in-out infinite; }
+.em-spin32-cw { transform-origin: 16px 16px; animation: emblemSpinCW 6.5s linear infinite; }
+.em-spin32-ccw { transform-origin: 16px 16px; animation: emblemSpinCCW 4.8s linear infinite; }
+</style>
+
+<script>
+const EmblemCraft = { prof: {}, rank: {}, peak: {} };
+
+// 【熟练度 0 · 沉睡未醒】霜银六棱剑鞘封印 + 沉睡星尘核心
+EmblemCraft.prof[0] = `
+<svg class="prof-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pf0_g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <radialGradient id="pf0_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <polygon points="16,2 28,9 28,23 16,30 4,23 4,9" fill="rgba(15,23,42,0.85)" stroke="url(#pf0_g1)" stroke-width="1.6"/>
+  <polygon points="16,5 25,10.5 25,21.5 16,27 7,21.5 7,10.5" fill="none" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="2 2"/>
+  <path d="M16 7 L19 16 L16 25 L13 16 Z" fill="url(#pf0_g1)" opacity="0.85"/>
+  <path d="M9 16 L16 14 L23 16 L16 18 Z" fill="#e2e8f0" opacity="0.7"/>
+  <circle cx="16" cy="16" r="5" fill="url(#pf0_core)" class="em-breath"/>
+  <circle cx="16" cy="16" r="2.2" fill="#f8fafc"/>
+</svg>`;
+</script>
+<script>
+// 【熟练度 1 · 星火初燃】双层翡翠棱镜 + 四叶灵焰星芒 + 跃动星火粒子
+EmblemCraft.prof[1] = `
+<svg class="prof-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pf1_g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a7f3d0"/><stop offset="50%" stop-color="#10b981"/><stop offset="100%" stop-color="#064e3b"/>
+    </linearGradient>
+    <radialGradient id="pf1_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#6ee7b7" stop-opacity="0.8"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="14" fill="url(#pf1_glow)" class="em-breath"/>
+  <polygon points="16,1.5 30.5,16 16,30.5 1.5,16" fill="rgba(6,78,59,0.75)" stroke="url(#pf1_g1)" stroke-width="1.8"/>
+  <polygon points="16,5 27,16 16,27 5,16" fill="none" stroke="#6ee7b7" stroke-width="1"/>
+  <path d="M16 4 C18 11 21 14 28 16 C21 18 18 21 16 28 C14 21 11 18 4 16 C11 14 14 11 16 4 Z" fill="url(#pf1_g1)"/>
+  <circle cx="16" cy="16" r="3.2" fill="#ecfdf5" stroke="#059669" stroke-width="1.2"/>
+  <circle cx="7" cy="7" r="1.3" fill="#a7f3d0" class="em-breath"/>
+  <circle cx="25" cy="25" r="1.3" fill="#a7f3d0" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【熟练度 2 · 渐入佳境】苍穹冰翼双层护盾 + 八角冰蓝星核 + 量子光弧
+EmblemCraft.prof[2] = `
+<svg class="prof-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pf2_g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="45%" stop-color="#00f2fe"/><stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <radialGradient id="pf2_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.85"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="15" fill="url(#pf2_glow)"/>
+  <path d="M2 12 Q8 5 14 10 L12 16 L6 17 Z" fill="url(#pf2_g1)" opacity="0.85"/>
+  <path d="M30 12 Q24 5 18 10 L20 16 L26 17 Z" fill="url(#pf2_g1)" opacity="0.85"/>
+  <polygon points="16,1.5 19.8,12.2 30.5,16 19.8,19.8 16,30.5 12.2,19.8 1.5,16 12.2,12.2" fill="url(#pf2_g1)" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="16,7 25,16 16,25 7,16" fill="none" stroke="#bae6fd" stroke-width="1.1"/>
+  <circle cx="16" cy="16" r="3.6" fill="#ffffff" stroke="#0284c7" stroke-width="1.4"/>
+  <circle cx="16" cy="16" r="1.5" fill="#00f2fe"/>
+</svg>`;
+</script>
+<script>
+// 【熟练度 3 · 行云流水】紫晶奥术星阵 + 交错双四芒神印 + 虚空流光环
+EmblemCraft.prof[3] = `
+<svg class="prof-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pf3_g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f5d0fe"/><stop offset="50%" stop-color="#c026d3"/><stop offset="100%" stop-color="#4c1d95"/>
+    </linearGradient>
+    <radialGradient id="pf3_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e879f9" stop-opacity="0.9"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="15.5" fill="url(#pf3_glow)"/>
+  <circle cx="16" cy="16" r="13.5" fill="none" stroke="#e879f9" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <polygon points="6,6 26,6 26,26 6,26" fill="rgba(76,29,149,0.55)" stroke="#d946ef" stroke-width="1.3"/>
+  <polygon points="16,2 30,16 16,30 2,16" fill="rgba(192,38,211,0.45)" stroke="#f0abfc" stroke-width="1.3"/>
+  <polygon points="16,1 19,13 31,16 19,19 16,31 13,19 1,16 13,13" fill="url(#pf3_g1)" stroke="#ffffff" stroke-width="1"/>
+  <circle cx="16" cy="16" r="4" fill="#2e1065" stroke="#f5d0fe" stroke-width="1.5"/>
+  <circle cx="16" cy="16" r="1.8" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【熟练度 4 · 疾风骤雨】赤炎修罗十六刃战轮 + 烈焰血晶核心 + 狂风斩击弧
+EmblemCraft.prof[4] = `
+<svg class="prof-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pf4_g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fecdd3"/><stop offset="45%" stop-color="#ff4757"/><stop offset="100%" stop-color="#881337"/>
+    </linearGradient>
+    <radialGradient id="pf4_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fb7185" stop-opacity="0.95"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="16" fill="url(#pf4_glow)"/>
+  <polygon points="16,0.5 18.8,9.5 27,5 22.5,13.2 31.5,16 22.5,18.8 27,27 18.8,22.5 16,31.5 13.2,22.5 5,27 9.5,18.8 0.5,16 9.5,13.2 5,5 13.2,9.5" fill="url(#pf4_g1)" stroke="#ffe4e6" stroke-width="1"/>
+  <circle cx="16" cy="16" r="9.5" fill="rgba(136,19,55,0.75)" stroke="#fda4af" stroke-width="1.3"/>
+  <polygon points="16,6 19,16 16,26 13,16" fill="#ffffff"/>
+  <polygon points="6,16 16,13 26,16 16,19" fill="#ffffff"/>
+  <circle cx="16" cy="16" r="4.2" fill="#ff4757" stroke="#ffffff" stroke-width="1.5"/>
+</svg>`;
+</script>
+<script>
+// 【熟练度 5 · 月白风清（动态）】双层逆旋太阴星轨 + 玄黑月蚀天体 + 银白弯月神辉
+EmblemCraft.prof[5] = `
+<svg class="prof-svg" viewBox="0 0 32 32">
+  <defs>
+    <radialGradient id="pf5_abyss" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#020408"/><stop offset="75%" stop-color="#0f172a"/><stop offset="100%" stop-color="#334155"/>
+    </radialGradient>
+    <radialGradient id="pf5_halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="16" fill="url(#pf5_halo)" class="em-breath"/>
+  <g class="em-spin32-cw">
+    <circle cx="16" cy="16" r="14.2" fill="none" stroke="#e2e8f0" stroke-width="1.4" stroke-dasharray="5 3"/>
+    <circle cx="16" cy="1.8" r="2.2" fill="#ffffff"/>
+    <circle cx="16" cy="30.2" r="1.6" fill="#cbd5e1"/>
+  </g>
+  <g class="em-spin32-ccw">
+    <polygon points="16,3.5 28.5,16 16,28.5 3.5,16" fill="none" stroke="#94a3b8" stroke-width="1.1"/>
+  </g>
+  <circle cx="16" cy="16" r="10" fill="url(#pf5_abyss)" stroke="#ffffff" stroke-width="1.6"/>
+  <path d="M18.8 8.2 A7.8 7.8 0 1 0 23.5 21.5 A6.2 6.2 0 1 1 18.8 8.2 Z" fill="#ffffff"/>
+  <polygon points="22,9 22.8,11.2 25,12 22.8,12.8 22,15 21.2,12.8 19,12 21.2,11.2" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【熟练度 6 · 天衣无缝（动态）】七彩创世万花筒双旋神轮 + 圣光十二翼星芒 + 创世神核
+EmblemCraft.prof[6] = `
+<svg class="prof-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pf6_rainbow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff007f"/><stop offset="25%" stop-color="#ffd700"/><stop offset="50%" stop-color="#00ff88"/><stop offset="75%" stop-color="#00f2fe"/><stop offset="100%" stop-color="#be2edd"/>
+    </linearGradient>
+    <radialGradient id="pf6_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#ffd700" stop-opacity="0.7"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="16" fill="url(#pf6_glow)" class="em-breath"/>
+  <g class="em-spin32-cw">
+    <polygon points="16,0.5 19.5,11 31.5,16 19.5,21 16,31.5 12.5,21 0.5,16 12.5,11" fill="url(#pf6_rainbow)" stroke="#ffffff" stroke-width="1.2"/>
+    <circle cx="16" cy="16" r="13.8" fill="none" stroke="url(#pf6_rainbow)" stroke-width="1.5" stroke-dasharray="4 2"/>
+  </g>
+  <g class="em-spin32-ccw">
+    <polygon points="5.5,5.5 26.5,5.5 26.5,26.5 5.5,26.5" fill="none" stroke="#ffffff" stroke-width="1.3"/>
+    <polygon points="16,3 29,16 16,29 3,16" fill="none" stroke="#ffd700" stroke-width="1.3"/>
+  </g>
+  <circle cx="16" cy="16" r="5.5" fill="#090d16" stroke="#ffffff" stroke-width="1.6"/>
+  <circle cx="16" cy="16" r="2.8" fill="url(#pf6_rainbow)"/>
+</svg>`;
+
+// 绑定熟练度引擎使用全套 7 阶殿堂级精雕 SVG
+ProficiencySystem.getSVG = function(lv) {
+  return EmblemCraft.prof[lv] || EmblemCraft.prof[0];
+};
+</script>
+<script>
+// 【排位 0 · 萤火】深靛夜幕 + 翡翠萤光琉璃提灯 + 摇曳流萤光点
+EmblemCraft.rank[0] = `
+<svg class="rank-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="rk0_body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e3a5f"/><stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <radialGradient id="rk0_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a7f3d0"/><stop offset="55%" stop-color="#34d399" stop-opacity="0.65"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="15" fill="url(#rk0_glow)" class="em-breath"/>
+  <path d="M5 24 Q16 17 27 24" fill="none" stroke="#34d399" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="16,3 23,9 21,21 11,21 9,9" fill="url(#rk0_body)" stroke="#a7f3d0" stroke-width="1.6"/>
+  <polygon points="16,6 20,10 18.5,19 13.5,19 12,10" fill="none" stroke="#6ee7b7" stroke-width="0.9"/>
+  <circle cx="16" cy="14" r="3.4" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3" class="em-breath"/>
+  <circle cx="6" cy="8" r="1.4" fill="#a7f3d0" class="em-float"/>
+  <circle cx="26" cy="7" r="1.2" fill="#6ee7b7" class="em-float"/>
+  <circle cx="8" cy="18" r="1" fill="#34d399"/>
+</svg>`;
+</script>
+<script>
+// 【排位 1 · 晨曦】鱼肚白地平线 + 粉金跃升朝阳 + 五道破晓圣芒
+EmblemCraft.rank[1] = `
+<svg class="rank-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="rk1_sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff1f2"/><stop offset="45%" stop-color="#ffafbd"/><stop offset="100%" stop-color="#fb7185"/>
+    </linearGradient>
+    <linearGradient id="rk1_sky" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e0eafc"/><stop offset="50%" stop-color="#ffffff"/><stop offset="100%" stop-color="#ffafbd"/>
+    </linearGradient>
+  </defs>
+  <path d="M3 22 H29" stroke="url(#rk1_sky)" stroke-width="2" stroke-linecap="round"/>
+  <path d="M7 25 H25" stroke="#cbd5e1" stroke-width="1.2" opacity="0.7"/>
+  <path d="M8 22 A8 8 0 0 1 24 22 Z" fill="url(#rk1_sun)" stroke="#ffffff" stroke-width="1.4"/>
+  <line x1="16" y1="3" x2="16" y2="10" stroke="#ffd700" stroke-width="2" stroke-linecap="round" class="em-breath"/>
+  <line x1="8" y1="6" x2="11" y2="12" stroke="#ffafbd" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="24" y1="6" x2="21" y2="12" stroke="#ffafbd" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="4" y1="13" x2="8" y2="16" stroke="#e0eafc" stroke-width="1.4" stroke-linecap="round"/>
+  <line x1="28" y1="13" x2="24" y2="16" stroke="#e0eafc" stroke-width="1.4" stroke-linecap="round"/>
+</svg>`;
+</script>
+<script>
+// 【排位 2 · 碎金】熔金雕花双翼 + 鎏金皇家菱晶 + 飞溅金箔星屑
+EmblemCraft.rank[2] = `
+<svg class="rank-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="rk2_gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#f6d365"/><stop offset="100%" stop-color="#fda085"/>
+    </linearGradient>
+    <radialGradient id="rk2_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fde047" stop-opacity="0.75"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="15" fill="url(#rk2_glow)"/>
+  <path d="M1.5 9 L10 13 L7 20 L16 17 L25 20 L22 13 L30.5 9 L20 8 L16 2 L12 8 Z" fill="url(#rk2_gold)" stroke="#ffffff" stroke-width="1.1"/>
+  <polygon points="16,10 21,18 16,29 11,18" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <polygon points="16,13 18.5,18 16,25 13.5,18" fill="url(#rk2_gold)"/>
+  <circle cx="5" cy="4" r="1.4" fill="#fef08a" class="em-breath"/>
+  <circle cx="27" cy="4" r="1.4" fill="#fef08a" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【排位 3 · 琉璃】八角精雕水晶圣盾 + 内部极光切面折射 + 冰晶星核
+EmblemCraft.rank[3] = `
+<svg class="rank-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="rk3_glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="40%" stop-color="#00f2fe"/><stop offset="100%" stop-color="#4facfe"/>
+    </linearGradient>
+    <radialGradient id="rk3_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.85"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="15.5" fill="url(#rk3_glow)"/>
+  <polygon points="10,2 22,2 30,10 30,22 22,30 10,30 2,22 2,10" fill="rgba(14,116,144,0.55)" stroke="url(#rk3_glass)" stroke-width="1.8"/>
+  <polygon points="16,5 27,16 16,27 5,16" fill="rgba(0,242,254,0.35)" stroke="#ffffff" stroke-width="1.3"/>
+  <line x1="10" y1="2" x2="22" y2="30" stroke="#bae6fd" stroke-width="0.9" opacity="0.7"/>
+  <line x1="22" y1="2" x2="10" y2="30" stroke="#bae6fd" stroke-width="0.9" opacity="0.7"/>
+  <circle cx="16" cy="16" r="3.5" fill="#ffffff" stroke="#0284c7" stroke-width="1.4" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【排位 4 · 皓月】深蓝夜穹星轨 + 银白盈月 + 双侧月桂星叶与十字星芒
+EmblemCraft.rank[4] = `
+<svg class="rank-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="rk4_moon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#a1c4fd"/><stop offset="100%" stop-color="#2a5298"/>
+    </linearGradient>
+    <radialGradient id="rk4_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.85"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="15.5" fill="url(#rk4_glow)"/>
+  <circle cx="16" cy="16" r="13" fill="none" stroke="#a1c4fd" stroke-width="1.3" stroke-dasharray="4 2.5"/>
+  <path d="M19 5.5 A10 10 0 1 0 26 22 A8 8 0 1 1 19 5.5 Z" fill="url(#rk4_moon)" stroke="#ffffff" stroke-width="1.3"/>
+  <polygon points="22.5,7 23.5,10 26.5,11 23.5,12 22.5,15 21.5,12 18.5,11 21.5,10" fill="#ffffff" class="em-breath"/>
+  <circle cx="9" cy="9" r="1.2" fill="#e0eafc"/>
+  <circle cx="10" cy="24" r="1.3" fill="#a1c4fd"/>
+</svg>`;
+</script>
+<script>
+// 【排位 5 · 银河】动态双旋紫金星系旋臂 + 中心白矮星核 + 环绕星云卫星
+EmblemCraft.rank[5] = `
+<svg class="rank-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="rk5_arm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00f2fe"/><stop offset="50%" stop-color="#a29bfe"/><stop offset="100%" stop-color="#764ba2"/>
+    </linearGradient>
+    <radialGradient id="rk5_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#c4b5fd" stop-opacity="0.9"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="16" fill="url(#rk5_glow)"/>
+  <g class="em-spin32-cw">
+    <ellipse cx="16" cy="16" rx="14.5" ry="5.5" transform="rotate(-35 16 16)" fill="none" stroke="url(#rk5_arm)" stroke-width="2"/>
+    <ellipse cx="16" cy="16" rx="14.5" ry="5.5" transform="rotate(35 16 16)" fill="none" stroke="#e056fd" stroke-width="1.8"/>
+    <circle cx="4.5" cy="9.5" r="1.8" fill="#ffd700"/>
+    <circle cx="27.5" cy="22.5" r="1.8" fill="#00f2fe"/>
+  </g>
+  <circle cx="16" cy="16" r="4.5" fill="#ffffff" stroke="#667eea" stroke-width="1.6"/>
+  <circle cx="16" cy="16" r="2" fill="#a29bfe"/>
+</svg>`;
+</script>
+<script>
+// 【排位 6 · 曜阳（动态）】十六芒焚天烈焰日冕 + 逆旋圣光法环 + 金乌神阳核心
+EmblemCraft.rank[6] = `
+<svg class="rank-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="rk6_fire" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fffbeb"/><stop offset="45%" stop-color="#ffd700"/><stop offset="100%" stop-color="#ff4d4d"/>
+    </linearGradient>
+    <radialGradient id="rk6_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffd700" stop-opacity="0.95"/><stop offset="65%" stop-color="#ff4d4d" stop-opacity="0.5"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="16" fill="url(#rk6_glow)" class="em-breath"/>
+  <g class="em-spin32-cw">
+    <polygon points="16,0.5 18.8,8.5 27,4.5 23,12.8 31.5,16 23,19.2 27,27.5 18.8,23.5 16,31.5 13.2,23.5 5,27.5 9,19.2 0.5,16 9,12.8 5,4.5 13.2,8.5" fill="url(#rk6_fire)" stroke="#ffffff" stroke-width="0.9"/>
+  </g>
+  <g class="em-spin32-ccw">
+    <circle cx="16" cy="16" r="10.5" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  </g>
+  <circle cx="16" cy="16" r="6.8" fill="url(#rk6_fire)" stroke="#ffffff" stroke-width="1.6"/>
+  <circle cx="16" cy="16" r="3" fill="#ffffff"/>
+</svg>`;
+</script>
+<script>
+// 【排位 7 · 星寰（动态）】吞噬星辰的创世黑洞奇点 + 双向正交彩色吸积盘 + 黄金神芒
+EmblemCraft.rank[7] = `
+<svg class="rank-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="rk7_ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff007f"/><stop offset="50%" stop-color="#ffd700"/><stop offset="100%" stop-color="#00f2fe"/>
+    </linearGradient>
+    <radialGradient id="rk7_abyss" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#000000"/><stop offset="80%" stop-color="#090d16"/><stop offset="100%" stop-color="#be2edd"/>
+    </radialGradient>
+  </defs>
+  <g class="em-spin32-cw">
+    <ellipse cx="16" cy="16" rx="15" ry="5.8" fill="none" stroke="url(#rk7_ring)" stroke-width="2.2"/>
+    <polygon points="16,0 18,14 32,16 18,18 16,32 14,18 0,16 14,14" fill="rgba(255,215,0,0.55)"/>
+  </g>
+  <g class="em-spin32-ccw">
+    <ellipse cx="16" cy="16" rx="5.8" ry="15" fill="none" stroke="#00f2fe" stroke-width="2"/>
+  </g>
+  <circle cx="16" cy="16" r="6.8" fill="url(#rk7_abyss)" stroke="#ffd700" stroke-width="1.8"/>
+  <circle cx="16" cy="16" r="2.2" fill="#ffffff" class="em-breath"/>
+</svg>`;
+
+// 绑定排位系统调用全套 8 大殿堂级精雕 SVG
+RankVisuals.getRankSVG = function(rk) {
+  return EmblemCraft.rank[rk.tierIdx] || EmblemCraft.rank[0];
+};
+</script>
+<script>
+// 【巅峰 1 · 寄世蜉蝣】月华透明双叠蝉翼 + 朝露银白灵核 + 浮游光尘
+EmblemCraft.peak["寄世蜉蝣"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk1_wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/><stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+    <radialGradient id="pk1_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#cbd5e1" stop-opacity="0.6"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="14" fill="url(#pk1_glow)"/>
+  <path d="M16 9 C9 3 2 8 6 16 C8 19 14 17 16 17 C18 17 24 19 26 16 C30 8 23 3 16 9 Z" fill="rgba(148,163,184,0.28)" stroke="url(#pk1_wing)" stroke-width="1.5"/>
+  <path d="M16 16 C10 17 7 22 10 25 C12 26 15 22 16 19 C17 22 20 26 22 25 C25 22 22 17 16 16 Z" fill="rgba(226,232,240,0.2)" stroke="#94a3b8" stroke-width="1.1"/>
+  <line x1="16" y1="6" x2="16" y2="27" stroke="#f8fafc" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="16" cy="12" r="2.2" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 2 · 烟水微茫】三叠翡翠水波涟漪 + 袅袅青烟灵珠 + 岸芷汀兰意象
+EmblemCraft.peak["烟水微茫"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk2_wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6ee7b7"/><stop offset="50%" stop-color="#a7f3d0"/><stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <radialGradient id="pk2_mist" cx="50%" cy="35%" r="50%">
+      <stop offset="0%" stop-color="#d1fae5" stop-opacity="0.8"/><stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="14" r="14" fill="url(#pk2_mist)"/>
+  <path d="M3 15 Q9 10 16 15 T29 15" fill="none" stroke="url(#pk2_wave)" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M4 20 Q10 15 16 20 T28 20" fill="none" stroke="#34d399" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M7 25 Q12 21 16 25 T25 25" fill="none" stroke="#059669" stroke-width="1.4" stroke-linecap="round"/>
+  <circle cx="16" cy="8" r="3.2" fill="#ecfdf5" stroke="#34d399" stroke-width="1.3" class="em-float"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 3 · 朔风吹夜】凛冽苍蓝双旋风刃 + 永夜孤星四芒芒刺 + 霜风气旋
+EmblemCraft.peak["朔风吹夜"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk3_wind" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3b82f6"/><stop offset="50%" stop-color="#74b9ff"/><stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+  </defs>
+  <path d="M3 24 C8 8 20 4 29 9 C21 10 13 15 9 26 Z" fill="url(#pk3_wind)" opacity="0.85"/>
+  <path d="M7 28 C12 15 21 12 28 16 C22 17 16 21 13 29 Z" fill="#93c5fd" opacity="0.65"/>
+  <polygon points="9,6 10.5,9.5 14,11 10.5,12.5 9,16 7.5,12.5 4,11 7.5,9.5" fill="#ffffff" class="em-breath"/>
+  <circle cx="23" cy="23" r="1.6" fill="#74b9ff"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 4 · 孤舟独钓】江心一叶琉璃扁舟 + 垂钓黄金星钩 + 寒江倒影波纹
+EmblemCraft.peak["孤舟独钓"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk4_boat" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0284c7"/><stop offset="50%" stop-color="#00f2fe"/><stop offset="100%" stop-color="#e0f2fe"/>
+    </linearGradient>
+  </defs>
+  <path d="M3 21 Q16 28 29 21 L25 17 H7 Z" fill="url(#pk4_boat)" stroke="#ffffff" stroke-width="1.2"/>
+  <path d="M14 17 L21 4 L26 11" fill="none" stroke="#e2e8f0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="26" cy="13.5" r="2.2" fill="#ffd700" stroke="#ffffff" stroke-width="1" class="em-breath"/>
+  <path d="M6 27 Q16 30 26 27" fill="none" stroke="#00f2fe" stroke-width="1.2" opacity="0.75"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 5 · 北冥沧溟】深海巨鲲跃浪之姿 + 怒涛旋涡 + 沧溟神瞳
+EmblemCraft.peak["北冥沧溟"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk5_sea" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#0984e3"/><stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <path d="M4 20 C4 9 17 3 27 9 C22 13 23 19 28 22 C19 26 8 25 4 20 Z" fill="url(#pk5_sea)" stroke="#7dd3fc" stroke-width="1.5"/>
+  <path d="M2 25 Q11 21 18 25 T30 25" fill="none" stroke="#00f2fe" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="12" cy="13" r="2.3" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+  <circle cx="12" cy="13" r="1" fill="#00f2fe"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 6 · 星汉西流】斜贯天幕的紫金星河光带 + 三大主星宿 + 璀璨星屑
+EmblemCraft.peak["星汉西流"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk6_river" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6366f1"/><stop offset="50%" stop-color="#a29bfe"/><stop offset="100%" stop-color="#ffd700"/>
+    </linearGradient>
+  </defs>
+  <path d="M3 26 Q15 19 29 6" fill="none" stroke="url(#pk6_river)" stroke-width="5.5" stroke-linecap="round" opacity="0.45"/>
+  <path d="M3 26 Q15 19 29 6" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-dasharray="3 3"/>
+  <polygon points="16,10 18,14.5 22.5,16.5 18,18.5 16,23 14,18.5 9.5,16.5 14,14.5" fill="#ffffff" stroke="#a29bfe" stroke-width="1"/>
+  <circle cx="7" cy="23" r="2.2" fill="#a29bfe"/>
+  <circle cx="25" cy="9" r="2.4" fill="#ffd700" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 7 · 游于太虚】动态旋转紫极维度菱阵 + 太虚星璇核心 + 空间折跃环
+EmblemCraft.peak["游于太虚"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk7_void" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f0abfc"/><stop offset="50%" stop-color="#be2edd"/><stop offset="100%" stop-color="#3b0764"/>
+    </linearGradient>
+  </defs>
+  <g class="em-spin32-cw">
+    <polygon points="16,1.5 30.5,16 16,30.5 1.5,16" fill="none" stroke="url(#pk7_void)" stroke-width="2"/>
+    <circle cx="16" cy="1.5" r="1.6" fill="#f0abfc"/>
+    <circle cx="16" cy="30.5" r="1.6" fill="#f0abfc"/>
+  </g>
+  <circle cx="16" cy="16" r="7.5" fill="rgba(190,46,221,0.32)" stroke="#ffffff" stroke-width="1.4"/>
+  <circle cx="16" cy="16" r="3.2" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 8 · 大象无形】破界残缺流光圆相 + 逆旋虚空弧刃 + 无相神辉
+EmblemCraft.peak["大象无形"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk8_zen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#ff85a2"/><stop offset="100%" stop-color="#be185d"/>
+    </linearGradient>
+  </defs>
+  <g class="em-spin32-cw">
+    <path d="M16 2.5 A13.5 13.5 0 1 1 5.5 24.5" fill="none" stroke="url(#pk8_zen)" stroke-width="2.6" stroke-linecap="round"/>
+  </g>
+  <g class="em-spin32-ccw">
+    <path d="M9 9 A9.5 9.5 0 1 0 23 23" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-dasharray="4 3"/>
+  </g>
+  <circle cx="16" cy="16" r="3" fill="#ff85a2" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 9 · 鸿蒙未判（动态）】混沌初开裂变双生金焰 + 外环鸿蒙符文阵
+EmblemCraft.peak["鸿蒙未判"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk9_chaos" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#ff9f43"/><stop offset="100%" stop-color="#c2410c"/>
+    </linearGradient>
+  </defs>
+  <g class="em-spin32-cw">
+    <circle cx="16" cy="16" r="14" fill="none" stroke="#ff9f43" stroke-width="1.8" stroke-dasharray="6 3"/>
+    <circle cx="16" cy="2" r="2" fill="#fef08a"/>
+    <circle cx="16" cy="30" r="2" fill="#ff9f43"/>
+  </g>
+  <path d="M16 3.5 C22 11 22 21 16 28.5 C10 21 10 11 16 3.5 Z" fill="url(#pk9_chaos)" stroke="#ffffff" stroke-width="1.3"/>
+  <circle cx="16" cy="16" r="3.6" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 10 · 万物玄同（动态）】逆旋神圣黄金六芒星 + 阴阳玄同双极核心
+EmblemCraft.peak["万物玄同"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk10_gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#ffd700"/><stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <g class="em-spin32-cw">
+    <polygon points="16,1.5 28.5,23 3.5,23" fill="rgba(255,215,0,0.18)" stroke="url(#pk10_gold)" stroke-width="1.7"/>
+    <polygon points="16,30.5 28.5,9 3.5,9" fill="rgba(255,255,255,0.12)" stroke="#ffffff" stroke-width="1.5"/>
+  </g>
+  <circle cx="16" cy="16" r="5" fill="#090d16" stroke="#ffd700" stroke-width="1.6"/>
+  <circle cx="16" cy="16" r="2.4" fill="#ffd700" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 11 · 太初有道（动态）】十二道创世绯金神芒 + 洞察万法的太初大道神瞳
+EmblemCraft.peak["太初有道"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk11_dao" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff007f"/><stop offset="50%" stop-color="#ffd700"/><stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+  </defs>
+  <g class="em-spin32-cw">
+    <polygon points="16,0.5 18.5,10 29,5 21,13.5 31.5,16 21,18.5 29,27 18.5,22 16,31.5 13.5,22 3,27 11,18.5 0.5,16 11,13.5 3,5 13.5,10" fill="url(#pk11_dao)" opacity="0.85"/>
+  </g>
+  <path d="M4 16 Q16 6.5 28 16 Q16 25.5 4 16 Z" fill="#05070d" stroke="#ffd700" stroke-width="1.9"/>
+  <circle cx="16" cy="16" r="4.2" fill="#ff007f" stroke="#ffffff" stroke-width="1.2"/>
+  <circle cx="16" cy="16" r="1.8" fill="#ffffff" class="em-breath"/>
+</svg>`;
+</script>
+<script>
+// 【巅峰 12 · 光尘-N（动态）】超脱太初的宇宙光尘双旋星冕 + 永恒流光星尘粒子
+EmblemCraft.peak["光尘"] = `
+<svg class="peak-svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pk12_dust" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff007f"/><stop offset="33%" stop-color="#ffd700"/><stop offset="66%" stop-color="#00f2fe"/><stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+  </defs>
+  <g class="em-spin32-cw">
+    <polygon points="16,0.5 19.5,11.5 31.5,16 19.5,20.5 16,31.5 12.5,20.5 0.5,16 12.5,11.5" fill="rgba(255,215,0,0.3)" stroke="url(#pk12_dust)" stroke-width="1.7"/>
+  </g>
+  <g class="em-spin32-ccw">
+    <polygon points="5.5,5.5 26.5,5.5 26.5,26.5 5.5,26.5" fill="none" stroke="#00f2fe" stroke-width="1.5"/>
+    <circle cx="16" cy="2" r="1.8" fill="#ffffff"/>
+    <circle cx="16" cy="30" r="1.8" fill="#ffd700"/>
+  </g>
+  <circle cx="16" cy="16" r="4.8" fill="#ffffff" stroke="#ff007f" stroke-width="1.6" class="em-breath"/>
+</svg>`;
+
+// 绑定巅峰对决系统调用全套 12 大殿堂级精雕 SVG
+RankVisuals.getPeakSVG = function(pk) {
+  if (pk.isDust) return EmblemCraft.peak["光尘"];
+  return EmblemCraft.peak[pk.title] || EmblemCraft.peak["寄世蜉蝣"];
+};
+</script>
 
 </body>
 </html>
