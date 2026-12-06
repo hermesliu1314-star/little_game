@@ -4113,6 +4113,151 @@ CreatorSystem.renderDashboard = function(tab = this.tab) {
   }
 };
 </script>
+<style>
+#skin-grid.grid-cards, #screen-realpoint .grid-cards {
+  grid-template-columns: repeat(auto-fill, minmax(275px, 1fr)) !important;
+  gap: 12px !important;
+}
+#skin-grid .card-head, #screen-realpoint .card-head {
+  align-items: flex-start !important;
+  gap: 8px !important;
+}
+#skin-grid .card-head span:first-child { line-height: 1.35 !important; word-break: keep-all; }
+</style>
+
+<script>
+const _cleanMenuSyncTopBar = Game.syncTopBar.bind(Game);
+Game.syncTopBar = function() {
+  _cleanMenuSyncTopBar();
+  const mBar = document.getElementById("menu-profile-bar");
+  if (mBar) {
+    mBar.querySelectorAll(".prof-badge").forEach(el => el.remove());
+    mBar.innerHTML = mBar.innerHTML.replace(/(&nbsp;|\s)*\|\s*实战熟练度：\s*/g, "");
+  }
+};
+window.addEventListener("DOMContentLoaded", () => {
+  const mBar = document.getElementById("menu-profile-bar");
+  if (mBar) {
+    mBar.querySelectorAll(".prof-badge").forEach(el => el.remove());
+    mBar.innerHTML = mBar.innerHTML.replace(/(&nbsp;|\s)*\|\s*实战熟练度：\s*/g, "");
+  }
+  const navBtn = document.getElementById("nav-btn-realpoint");
+  if (navBtn) navBtn.textContent = "⚔️ 武器信息";
+});
+
+ProficiencySystem.getWeaponPoints = function(weaponName) {
+  if (!weaponName || !this.isActiveDamageWeapon(weaponName)) return 0;
+  if (!DeviceProfile.data.weaponProf) DeviceProfile.data.weaponProf = {};
+  return Number(DeviceProfile.data.weaponProf[weaponName] || 0);
+};
+
+ProficiencySystem.getMaxWeaponPoints = function() {
+  const wp = DeviceProfile.data?.weaponProf || {};
+  const vals = Object.values(wp).map(v => Number(v) || 0);
+  return vals.length ? Math.max(...vals, Number(DeviceProfile.data?.proficiency || 0)) : Number(DeviceProfile.data?.proficiency || 0);
+};
+
+ProficiencySystem.finalizePVPMatch = function(isVictory) {
+  if (!OnlinePVP || !OnlinePVP.active || this.pvpMatchLogs.length === 0) return 0;
+  if (!DeviceProfile.data.weaponProf) DeviceProfile.data.weaponProf = {};
+  const K = isVictory ? 1 : 0.5;
+  let totalGained = 0;
+  const perWeaponGain = {};
+
+  for (const item of this.pvpMatchLogs) {
+    if (!this.isActiveDamageWeapon(item.move)) continue;
+    const delta = Math.min(500, Math.round(Math.ceil(item.turn / 2) * K * (item.usedBefore ? 2 : 0.5) * item.dmg * (item.directKill ? 3 : 1)));
+    if (delta > 0) { perWeaponGain[item.move] = (perWeaponGain[item.move] || 0) + delta; totalGained += delta; }
+  }
+
+  Object.keys(perWeaponGain).forEach(w => {
+    const oldPts = this.getWeaponPoints(w), oldTier = this.getTier(oldPts), newPts = oldPts + perWeaponGain[w];
+    DeviceProfile.data.weaponProf[w] = newPts;
+    if (this.getTier(newPts).min > oldTier.min) { AudioFX.play("win"); Game.toast(`🎊 兵器【${w}】熟练度突破至【${this.getTier(newPts).name}】！`); }
+  });
+
+  if (totalGained > 0) { DeviceProfile.data.proficiency = this.getMaxWeaponPoints(); DeviceProfile.save(); }
+  this.resetMatchTracker();
+  return totalGained;
+};
+</script>
+<script>
+WeaponRatingBoard.open = function(filter = this.filter) {
+  this.filter = filter;
+  VFX.clearAll();
+  document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+  let screen = document.getElementById("screen-realpoint");
+  if (!screen) { screen = document.createElement("section"); screen.id = "screen-realpoint"; screen.className = "screen"; document.getElementById("app").appendChild(screen); }
+  screen.classList.add("active");
+  Game.syncTopBar();
+
+  const peakPts = Number(DeviceProfile.data.peakPoints || 0);
+  const maxMult = (1.0 + WeaponRealPoint.calcRawPeakBonus(peakPts)) * 100;
+  let weapons = this.getAllCombatWeapons().map(w => Object.assign(WeaponRealPoint.getRealPoint(w), { wProf: ProficiencySystem.getWeaponPoints(w), isFused: !Object.prototype.hasOwnProperty.call(BASE_ATKS, w) }));
+  if (filter === "基础武器") weapons = weapons.filter(x => !x.isFused);
+  else if (filter === "融合神兵") weapons = weapons.filter(x => x.isFused);
+  weapons.sort((a, b) => (b.realPoint - a.realPoint) || (b.wProf - a.wProf) || (b.directKills - a.directKills));
+  const topW = weapons[0];
+
+  screen.innerHTML = `
+    <div class="glass-panel" style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-color:#ffd700;">
+      <div>
+        <h2 style="color:#ffd700;font-size:18px;">⚔️ 诸神兵器 · 武器信息与战力精通殿堂</h2>
+        <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">Real Point = 表现分(每周衰减10%) × 固定巅峰系数 | 本命兵器：<b style="color:#00f2fe;">${topW && topW.realPoint > 0 ? `${topW.weapon} (${topW.realPoint}分)` : "暂无战绩"}</b></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">${RankVisuals.renderPeakBadge(peakPts)}<span class="badge-rt" style="--b-col:#ffd700;">巅峰上限系数：${maxMult.toFixed(2)}%</span></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">${["全部", "基础武器", "融合神兵"].map(t => `<button class="tab-btn ${filter === t ? "active" : ""}" onclick="WeaponRatingBoard.open('${t}')">${t}</button>`).join("")}</div>
+    <div class="grid-cards" style="flex:1;">
+      ${weapons.map((item, idx) => {
+        const rk = idx + 1;
+        const bCol = rk === 1 && item.realPoint > 0 ? "#ffd700" : (rk === 2 && item.realPoint > 0 ? "#00f2fe" : (rk === 3 && item.realPoint > 0 ? "#ff9f43" : "#334155"));
+        return `<div class="card-3d" style="--c-col:${bCol};border-width:${rk <= 3 && item.realPoint > 0 ? "2px" : "1.5px"};cursor:pointer;" onclick="WeaponRatingBoard.openWeaponSkinsModal('${item.weapon}')">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.08);">
+            ${ProficiencySystem.renderBadgeHTML(item.wProf, true)}
+            <span class="badge-rt" style="--b-col:${bCol};">${rk === 1 && item.realPoint > 0 ? "👑 NO.1 本命" : `NO.${rk}`}</span>
+          </div>
+          <div class="card-head"><span style="color:${bCol};font-size:15px;">${item.weapon}</span><span style="font-size:11px;color:#94a3b8;">${item.isFused ? "万象融合神兵" : "本源基础兵器"}</span></div>
+          <div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:rgba(0,0,0,0.34);display:flex;justify-content:space-between;align-items:baseline;">
+            <span style="font-size:12px;color:#94a3b8;">真实评分 (Real Point)</span><span style="font-size:22px;font-weight:900;color:#ffd700;">${item.realPoint}</span>
+          </div>
+          <div class="card-desc" style="font-size:12px;line-height:1.6;">
+            <div>• 表现分：<b style="color:#e2e8f0;">${item.perfScore}</b> | 有效巅峰系数：<b style="color:#00f2fe;">${(item.multiplier * 100).toFixed(2)}%</b></div>
+            <div>• 累计直接击杀：<b style="color:#ff6b81;">${item.directKills} 次</b>（已吃 ${item.effectivePeak}/${peakPts} 巅峰分）</div>
+          </div>
+          <div class="card-foot" style="color:${item.effectivePeak >= peakPts && peakPts > 0 ? "#2ecc71" : "#fdcb6e"};font-size:11px;gap:6px;">
+            <span>${this.getNextKillRequirement(peakPts, item.directKills)}</span><span style="color:#00f2fe;font-weight:900;white-space:nowrap;">🎨 皮肤 ></span>
+          </div>
+        </div>`;
+      }).join("")}
+    </div>`;
+};
+
+const _wpProfMod = CreatorSystem.modWeaponStat.bind(CreatorSystem);
+CreatorSystem.modWeaponStat = function(w, field, val, isSet) {
+  if (field === "weaponProf") {
+    if (!w || isNaN(val)) return;
+    if (!DeviceProfile.data.weaponProf) DeviceProfile.data.weaponProf = {};
+    DeviceProfile.data.weaponProf[w] = Math.max(0, isSet ? val : (DeviceProfile.data.weaponProf[w] || 0) + val);
+    DeviceProfile.data.proficiency = ProficiencySystem.getMaxWeaponPoints();
+    DeviceProfile.save(); Game.toast(`👑 【${w}】双人实战熟练度已更新！`); this.renderDashboard("ASSETS"); return;
+  }
+  _wpProfMod(w, field, val, isSet);
+};
+
+const _wpInfoCreatorDash = CreatorSystem.renderDashboard.bind(CreatorSystem);
+CreatorSystem.renderDashboard = function(tab = this.tab) {
+  _wpInfoCreatorDash(tab);
+  if (tab === "ASSETS" && document.getElementById("cr-wp-select") && !document.getElementById("cr-wp-prof")) {
+    document.getElementById("cr-wp-select").parentElement.parentElement.insertAdjacentHTML("beforeend", `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <span style="font-size:12px;color:#00f2fe;">单武器熟练度：</span>
+      <input id="cr-wp-prof" type="number" value="6000000" style="width:115px;padding:5px;border-radius:6px;background:#0f172a;color:#00f2fe;border:1px solid #00f2fe;">
+      <button class="btn btn-cyan" onclick="CreatorSystem.modWeaponStat(document.getElementById('cr-wp-select').value, 'weaponProf', +document.getElementById('cr-wp-prof').value, false)">+ 增加熟练度</button>
+      <button class="btn btn-gold" onclick="CreatorSystem.modWeaponStat(document.getElementById('cr-wp-select').value, 'weaponProf', +document.getElementById('cr-wp-prof').value, true)">= 设熟练度</button>
+    </div>`);
+  }
+};
+</script>
 
 </body>
 </html>
