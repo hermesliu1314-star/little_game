@@ -10177,6 +10177,59 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   解锁联机双栏征召【确认锁定并进入战场 >>】按钮 & 双端确认开战同步
+   ========================================================================== */
+(function unlockDualDraftConfirmBtn() {
+  function refreshConfirmButtonState() {
+    const ds = Game.draftState;
+    const draftScreen = document.getElementById("screen-draft");
+    if (!ds || !draftScreen) return;
+
+    // 定位右上角的【确认锁定并进入战场 >>】按钮
+    const btns = Array.from(draftScreen.querySelectorAll("button"));
+    const confirmBtn = btns.find(b => (b.textContent || "").includes("确认锁定"));
+    if (!confirmBtn) return;
+
+    const readyToLock = Boolean(ds.chosen && ds.chosen.d && ds.chosen.s && ds.chosen.u);
+    if (readyToLock && !ds._myConfirmed) {
+      confirmBtn.disabled = false;
+      confirmBtn.style.opacity = "1";
+      confirmBtn.style.pointerEvents = "auto";
+      confirmBtn.classList.add("btn-gold");
+    } else if (ds._myConfirmed) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "⏳ 已锁定，等待对手确认...";
+    }
+  }
+
+  // 每次渲染双栏界面后自动刷新解锁确认按钮
+  if (typeof window.RenderDualDraftUI === "function") {
+    const _prevDualRender = window.RenderDualDraftUI;
+    window.RenderDualDraftUI = function() {
+      _prevDualRender();
+      refreshConfirmButtonState();
+    };
+  }
+
+  // 每次点选卡片后也同步刷新按钮状态
+  if (typeof window.DualDraftPick === "function") {
+    const _prevPick = window.DualDraftPick;
+    window.DualDraftPick = function(cat, idx) {
+      _prevPick(cat, idx);
+      refreshConfirmButtonState();
+    };
+  }
+
+  // 定时兜底检查，确保按钮在卡池同步到位瞬间立刻变亮可点
+  setInterval(() => {
+    if (document.getElementById("screen-draft")?.classList.contains("active")) {
+      refreshConfirmButtonState();
+    }
+  }, 300);
+})();
+</script>
 
 </body>
 </html>
