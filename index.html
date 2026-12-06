@@ -6179,6 +6179,104 @@ HoloTooltip.buildRichContent = function(target) {
   };
 };
 </script>
+<script>
+/* ==========================================================================
+   补丁：皮肤工坊独立分页系统（每页 8 款清爽展示，支持上下翻页与页码直达）
+   ========================================================================== */
+const SkinPagination = {
+  page: 1,
+  perPage: 8,
+  curFilter: "珍品典藏",
+
+  render(filter = this.curFilter, page = 1) {
+    if (filter !== this.curFilter) {
+      this.curFilter = filter;
+      this.page = 1;
+    } else {
+      this.page = Math.max(1, page);
+    }
+
+    Game.skinFilter = this.curFilter;
+    Game.navTo("screen-skins");
+
+    // 1. 渲染顶部分类筛选栏（补全所有新增武器分类）
+    const cats = ["珍品典藏", "全部", "反弹", "终焉创世", "圣剑", "刀", "斩击", "能量", "枪", "双枪", "拔枪", "钩锁", "雷", "过载爆破", "噬魂", "陨星", "小龙", "大龙", "大防", "所有融合神兵", "所有武器"];
+    document.getElementById("skin-filters").innerHTML = cats.map(c =>
+      `<button class="tab-btn ${this.curFilter === c ? "active" : ""}" onclick="SkinPagination.render('${c}', 1)">${c === "珍品典藏" ? "👑 珍品典藏" : c}</button>`
+    ).join("");
+
+    // 2. 筛选并计算分页切片
+    const fullList = this.curFilter === "全部"
+      ? WEAPON_SKINS
+      : (this.curFilter === "珍品典藏"
+        ? WEAPON_SKINS.filter(s => s.tier === "珍品典藏")
+        : WEAPON_SKINS.filter(s => s.weapon === this.curFilter));
+
+    const totalPages = Math.max(1, Math.ceil(fullList.length / this.perPage));
+    if (this.page > totalPages) this.page = totalPages;
+    const startIdx = (this.page - 1) * this.perPage;
+    const pageItems = fullList.slice(startIdx, startIdx + this.perPage);
+
+    const owned = DeviceProfile.data.ownedSkins || [];
+    const eq = DeviceProfile.data.equippedSkins || {};
+
+    // 3. 渲染当前页卡片（每页 8 款，舒适不拥挤）
+    document.getElementById("skin-grid").innerHTML = pageItems.map(sk => {
+      const isOwned = owned.includes(sk.id);
+      const isEq = eq[sk.weapon] === sk.id;
+      const v = isOwned ? "观看" : "试看";
+      const idleV = isOwned ? "使用" : "试看";
+      const isSole = DeviceProfile.data.activeIdleSkin === sk.id;
+      const isGachaPool = typeof EXQ_POOLS !== "undefined" && EXQ_POOLS[sk.id] && !isOwned;
+
+      let actionBtn = "";
+      if (isEq) {
+        actionBtn = `<button class="btn btn-gold" onclick="delete DeviceProfile.data.equippedSkins['${sk.weapon}'];DeviceProfile.save();SkinPagination.render('${this.curFilter}', ${this.page})">✔ 已穿戴</button>`;
+      } else if (isOwned) {
+        actionBtn = `<button class="btn btn-cyan" onclick="DeviceProfile.data.equippedSkins['${sk.weapon}']='${sk.id}';if('${sk.tier}'==='珍品典藏'&&'${sk.id}'!=='sk_god_of_ach')DeviceProfile.setSingleIdleSkin('${sk.id}');DeviceProfile.save();SkinPagination.render('${this.curFilter}', ${this.page})">⚔️ 穿戴</button>`;
+      } else if (isGachaPool) {
+        actionBtn = `<button class="btn btn-purple" onclick="GachaSystem.openPool('${sk.id}')">🎰 前往祈愿奖池(20钻/抽)</button>`;
+      } else if (sk.cur === "ach") {
+        actionBtn = `<button class="btn" disabled>2500分解锁</button>`;
+      } else {
+        actionBtn = `<button class="btn btn-purple" onclick="Game.buySkin('${sk.id}');SkinPagination.render('${this.curFilter}', ${this.page})">🛒 ${sk.price}${sk.cur === "gold" ? "金" : "钻"}</button>`;
+      }
+
+      return `<div class="card-3d ${isEq ? "selected" : ""}" style="--c-col:${sk.col}">
+        <div class="card-head"><span>${sk.name}</span><span class="badge-rt" style="--b-col:${sk.col}">[${sk.weapon}]·${sk.tier}</span></div>
+        <div class="card-desc">${sk.desc}</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">
+          <button class="tab-btn" onclick="VFX.triggerCastOrKill(WEAPON_SKINS.find(x=>x.id==='${sk.id}'),'${sk.weapon}',1,true)">🎬 ${v}终结技</button>
+          ${!IS_TOUCH_DEVICE && sk.tier === "珍品典藏" && sk.id !== "sk_god_of_ach"
+            ? `<button class="tab-btn" onclick="DeviceProfile.setSingleIdleSkin('${isSole ? "" : sk.id}');SkinPagination.render('${this.curFilter}', ${this.page})">${isSole ? `✔ ${idleV}中` : `✨ ${idleV}伴生`}</button>`
+            : ""}
+          ${actionBtn}
+        </div>
+      </div>`;
+    }).join("");
+
+    // 4. 在皮肤网格下方渲染精美分页控制器
+    let pager = document.getElementById("skin-pager-bar");
+    if (!pager) {
+      pager = document.createElement("div");
+      pager.id = "skin-pager-bar";
+      pager.style.cssText = "display:flex;justify-content:center;align-items:center;gap:12px;padding:10px;margin-top:6px;border-top:1px solid rgba(255,215,0,0.2);flex-wrap:wrap;";
+      document.getElementById("screen-skins").appendChild(pager);
+    }
+
+    pager.innerHTML = `
+      <button class="btn" ${this.page <= 1 ? "disabled" : ""} onclick="SkinPagination.render('${this.curFilter}', ${this.page - 1})">◀ 上一页</button>
+      <span style="font-weight:900;color:#ffd700;font-size:13.5px;">第 ${this.page} / ${totalPages} 页（共 ${fullList.length} 款皮肤）</span>
+      <button class="btn btn-cyan" ${this.page >= totalPages ? "disabled" : ""} onclick="SkinPagination.render('${this.curFilter}', ${this.page + 1})">下一页 ▶</button>
+    `;
+  }
+};
+
+// 接管原 Game.openSkins 入口，自动启用分页展示
+Game.openSkins = function(filter = "珍品典藏") {
+  SkinPagination.render(filter, 1);
+};
+</script>
 
 </body>
 </html>
