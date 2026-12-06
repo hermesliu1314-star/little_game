@@ -6055,6 +6055,130 @@ if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) {
   BigEmblems.renderHomeShowcase();
 }
 </script>
+<script>
+/* ==========================================================================
+   全息悬浮窗全场景精准解析修复（支持纯 SVG 大图标 + 小图标 + 真实主题亮色）
+   ========================================================================== */
+HoloTooltip.buildRichContent = function(target) {
+  const fallback = (target.getAttribute("data-tt") || "").trim();
+  const innerTxt = (target.textContent || "").trim();
+  // 大图标内部只有 SVG 没有文字，优先合并 data-tt 与内部文本进行精准匹配
+  const fullText = (fallback + " " + innerTxt).trim();
+
+  // 1. 解析【排位段位徽章】（大小图标通用）
+  if (target.classList.contains("rank-pill")) {
+    const tierInfo = {
+      "萤火": { col: "#A8E6CF", lore: "“微光虽渺，亦敢与暗夜争辉。” 竞技征途的起点，每小段需 2 颗星。" },
+      "晨曦": { col: "#FFAFBD", lore: "“破晓第一缕微光刺破长夜。” 掌握基础攻防节奏，每小段需 3 颗星。" },
+      "碎金": { col: "#F6D365", lore: "“千淘万漉虽辛苦，吹尽狂沙始到金。” 步入进阶博弈，每小段需 3 颗星。" },
+      "琉璃": { col: "#00F2FE", lore: "“琉璃净澈，映照万象杀机。” 精通资源与身位调度，每小段需 4 颗星。" },
+      "皓月": { col: "#A1C4FD", lore: "“清辉满天，冷月无声镇强敌。” 踏入强者殿堂，共 5 小段每段 5 颗星。" },
+      "银河": { col: "#a29bfe", lore: "“星河倾泻，横扫诸天演武场。” 距离巅峰仅一步之遥，共 5 小段每段 5 颗星。" },
+      "曜阳": { col: "#ffd700", lore: "“烈日凌空，焚尽八荒！” 满 93 星晋升曜阳（0~99星），已获得【巅峰对决】入场资格！" },
+      "星寰": { col: "#ff007f", lore: "“执掌宇宙星寰，万法归宗！” 曜阳满 100 星后晋升至高星寰序列（100~500+星）！" }
+    };
+    const key = Object.keys(tierInfo).find(k => fullText.includes(k)) || "萤火";
+    const info = tierInfo[key];
+    const displayTitle = fallback || innerTxt || key;
+    const isPeakOpen = key === "曜阳" || key === "星寰";
+    return {
+      col: info.col,
+      html: `
+        <div class="tt-header"><span>🏆 ${displayTitle}</span><span class="tt-tag">竞技排位段位</span></div>
+        <div class="tt-lore">${info.lore}</div>
+        <div class="tt-row"><span>晋升规则：</span><b style="color:#ffd700;">排位胜 +1★ / 负 -1★</b></div>
+        <div class="tt-row"><span>巅峰资格：</span><b style="color:${isPeakOpen ? "#2ecc71" : "#94a3b8"};">${isPeakOpen ? "✔ 已解锁巅峰对决" : "需晋升【曜阳】(93★)解锁"}</b></div>`
+    };
+  }
+
+  // 2. 解析【巅峰对决徽章】（大小图标通用，含未解锁态）
+  if (target.classList.contains("peak-pill")) {
+    if (fullText.includes("未解锁")) {
+      const curStars = Number(DeviceProfile.data?.rankStars || 0);
+      return {
+        col: "#94a3b8",
+        html: `
+          <div class="tt-header"><span>🔒 巅峰对决 · 尚未解锁</span><span class="tt-tag">至高试炼</span></div>
+          <div class="tt-lore">“唯有踏破银河、晋升【曜阳】之强者，方有资格叩响巅峰之门。”</div>
+          <div class="tt-row"><span>当前排位星数：</span><b style="color:#ffd700;">${curStars} / 93 ★</b></div>
+          <div class="tt-row"><span>开启条件：</span><b style="color:#00f2fe;">双方排位均达【曜阳】</b></div>`
+      };
+    }
+
+    const ptsMatch = fullText.match(/(\d+)\s*分/) || fullText.match(/·\s*(\d+)/) || fullText.match(/(\d+)/);
+    const pts = ptsMatch ? Number(ptsMatch[1]) : 0;
+    const pk = RankConfig.parsePeak(pts);
+    const bonusPct = (WeaponRealPoint.calcRawPeakBonus(pts) * 100).toFixed(2);
+    const peakLore = {
+      "寄世蜉蝣": "“寄蜉蝣于天地，渺沧海之一粟。” 巅峰试炼初启（0~499分）。",
+      "烟水微茫": "“烟水微茫处，初窥大道痕。” 渐悟巅峰博弈（500~999分）。",
+      "朔风吹夜": "“朔风吹寒夜，孤刃破长空。” 历经千锤百炼（1000~1499分）。",
+      "孤舟独钓": "“孤舟蓑笠翁，独钓寒江雪。” 心境沉稳如渊（1500~1999分）。",
+      "北冥沧溟": "“北冥有鱼，化鹏击水三千里。” 步入巅峰上境（2000~2499分）。",
+      "星汉西流": "“星汉灿烂，若出其里。” 战力冠绝群雄（2500~2999分）。",
+      "游于太虚": "“乘云气，御飞龙，而游乎四海之外。” 洞悉万物规律（3000~3499分）。",
+      "大象无形": "“大音希声，大象无形。” 出招已无定式可循（3500~3999分）。",
+      "鸿蒙未判": "“天地玄黄，宇宙鸿蒙。” 触及创世本源之力（4000~4499分）。",
+      "万物玄同": "“挫其锐，解其纷，和其光，同其尘。” 万法归一（4500~4999分）。",
+      "太初有道": "“太初有道，道法自然！” 屹立巅峰之巅（5000~5999分）。"
+    };
+    const lore = pk.isDust
+      ? `“超脱太初，化作宇宙间永恒流转的光尘。” 6000分起每 1000 分晋升一阶（当前 ${pk.title}）！`
+      : (peakLore[pk.title] || "巅峰对决至高境界认证。");
+    return {
+      col: pk.col,
+      html: `
+        <div class="tt-header"><span>👑 ${pk.title} (${pts}分)</span><span class="tt-tag">巅峰对决境界</span></div>
+        <div class="tt-lore">${lore}</div>
+        <div class="tt-row"><span>固定巅峰加成上限：</span><b style="color:#00f2fe;">+${bonusPct}% (永不衰减)</b></div>
+        <div class="tt-row"><span>开启条件：</span><b style="color:#ffd700;">双方均达【曜阳】可战</b></div>`
+    };
+  }
+
+  // 3. 解析【荣耀称号徽章】
+  if (target.classList.contains("title-pill")) {
+    const cleanName = fullText.replace(/^🎖️\s*/, "").trim();
+    const tObj = (typeof TITLES_DB !== "undefined") ? TITLES_DB.find(t => t.name === cleanName) : null;
+    const col = tObj ? tObj.col : "#ffd700";
+    return {
+      col,
+      html: `
+        <div class="tt-header"><span>🎖️ 荣耀称号 · ${cleanName}</span><span class="tt-tag">全局身份徽记</span></div>
+        <div class="tt-lore">“镌刻于诸神殿堂的永恒荣耀，战前巡礼与对决全程亮显。”</div>
+        <div class="tt-row"><span>解锁条件：</span><b style="color:${col};">${tObj ? tObj.cond : "特殊荣耀成就解锁"}</b></div>`
+    };
+  }
+
+  // 4. 解析【武器熟练度矢量徽章】
+  if (target.classList.contains("prof-badge")) {
+    const profMap = {
+      "沉睡未醒": { col: "#e2e8f0", lore: "兵器尚在剑鞘之中沉睡（0 ~ 39,999 熟练值）。" },
+      "星火初燃": { col: "#2ecc71", lore: "兵器初绽锋芒，星火已燃（40,000+ 熟练值）。" },
+      "渐入佳境": { col: "#00f2fe", lore: "人兵合一，招式衔接渐入佳境（320,000+ 熟练值）。" },
+      "行云流水": { col: "#e056fd", lore: "攻守如行云流水，浑然天成（1,000,000+ 熟练值）。" },
+      "疾风骤雨": { col: "#ff6b81", lore: "攻势如疾风骤雨，令敌窒息（2,200,000+ 熟练值）。" },
+      "月白风清": { col: "#ffffff", lore: "【动态流月】明月照大江，心境空明（3,200,000+ 熟练值）。" },
+      "天衣无缝": { col: "#ffd700", lore: "【动态七彩】神兵至高化境，天衣无缝（6,000,000+ 熟练值）。" }
+    };
+    const key = Object.keys(profMap).find(k => fullText.includes(k)) || "沉睡未醒";
+    const info = profMap[key];
+    return {
+      col: info.col,
+      html: `
+        <div class="tt-header"><span>⚔️ ${innerTxt || key}</span><span class="tt-tag">双人实战熟练度</span></div>
+        <div class="tt-lore">${info.lore}</div>
+        <div class="tt-row"><span>结算公式：</span><b style="color:#ffd700;">⌈回合/2⌉ × K × U × 伤害 × 绝杀 (≤500)</b></div>
+        <div class="tt-row"><span>生效范围：</span><b style="color:#2ecc71;">仅限双人联机主动致伤兵器</b></div>`
+    };
+  }
+
+  // 5. 其他带提示元素
+  return {
+    col: "#00f2fe",
+    html: `<div class="tt-header"><span>✦ 演武详情</span><span class="tt-tag">提示</span></div><div>${fallback || innerTxt}</div>`
+  };
+};
+</script>
 
 </body>
 </html>
