@@ -10786,6 +10786,123 @@ OnlinePVP.onMsg = function(msg) {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底根治：原生完整战斗结算(支持全特殊/终结奥义) + 回合号防倒退锁 + 分屏揭示
+   ========================================================================== */
+(function fixNativeTurnAndNoRollback() {
+  let maxConfirmedRnd = 1;
+  let myLastMoveName = "";
+  let oppLastMoveName = "";
+
+  // 重置新开局时的回合守卫
+  const _origStartOnline = Game.startOnlineBattleWithDrafts?.bind(Game);
+  if (_origStartOnline) {
+    Game.startOnlineBattleWithDrafts = function(mode, myChoice, oppChoice, isHost) {
+      maxConfirmedRnd = 1;
+      myLastMoveName = "";
+      oppLastMoveName = "";
+      Game.turnLocked = false;
+      if (typeof OnlinePVP !== "undefined") OnlinePVP.myTurnLock = false;
+      _origStartOnline(mode, myChoice, oppChoice, isHost);
+    };
+  }
+
+  // 1. 守护 Game.rnd：单局内回合号绝对只增不减，彻底杜绝任何网络延迟包把回合退回第 1 回合！
+  let _realRnd = Game.rnd || 1;
+  Object.defineProperty(Game, "rnd", {
+    get() { return _realRnd; },
+    set(val) {
+      val = Number(val) || 1;
+      // 如果是新开局（血量满且回合为1），允许重置为 1；否则绝不允许回合号倒退！
+      const isFreshMatch = val === 1 && (!Game.p1 || (Game.p1.hp === Game.p1.maxHp && (Game.p1.dmgTaken || 0) === 0));
+      if (isFreshMatch) {
+        _realRnd = 1;
+        maxConfirmedRnd = 1;
+      } else if (val >= maxConfirmedRnd) {
+        _realRnd = val;
+        maxConfirmedRnd = val;
+      }
+    },
+    configurable: true
+  });
+
+  // 2. 修复选招与特殊/终结奥义交互：仅在已经点过“确认回合”后才锁定更改
+  const _cleanPickMove = Game.pickMove.bind(Game);
+  Game.pickMove = function(kind, name, vIdx) {
+    if (this.turnLocked) {
+      return this.toast("🔒 本回合已点击确认，无法再更改招式！");
+    }
+    _cleanPickMove(kind, name, vIdx);
+  };
+
+  // 3. 接管确认回合：完整保留原版所有特殊天赋(wantSpec)、终结奥义(wantUlt)与联机原生结算
+  const _cleanConfirmRound = Game.confirmRound.bind(Game);
+  Game.confirmRound = function() {
+    if (this.turnLocked) return this.toast("🔒 本回合已确认出招，请等待结算！");
+    if (!this.queuedMove) return this.toast("请先选择本回合招式！");
+
+    myLastMoveName = this.queuedMove.name;
+    const beforeRnd = this.rnd;
+    this.turnLocked = true;
+
+    // 广播我方本回合招式名给对方，供对方右半屏揭示使用
+    if (typeof OnlinePVP !== "undefined" && OnlinePVP.active) {
+      OnlinePVP.send({ type: "REVEAL_MOVE_TAG", rnd: beforeRnd, moveName: myLastMoveName });
+    }
+
+    // 执行原版完整的 confirmRound（含特殊天赋、终结奥义、军火库及联机原版结算）
+    _cleanConfirmRound();
+
+    // 若为单机模式或本回合已当场结算推进到下一回合，立即解锁并触发【左我右敌】揭示
+    if (this.rnd > beforeRnd) {
+      this.turnLocked = false;
+      const oppM = oppLastMoveName || this.p2?.lastMove || "出招";
+      const mySk = DeviceProfile.getEquippedSkin(myLastMoveName, false);
+      if (typeof DualSplitReveal !== "undefined") {
+        DualSplitReveal.trigger(myLastMoveName, oppM, mySk, null);
+      }
+    }
+    if (typeof window.SyncTurnLockUI === "function") window.SyncTurnLockUI();
+  };
+
+  // 4. 监听联机消息：记录对手招式名；一旦收到原版结算包推进回合，立即解锁操作并弹出【左我右敌】分屏揭示
+  if (typeof OnlinePVP !== "undefined" && typeof OnlinePVP.onMsg === "function") {
+    const _cleanOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+    OnlinePVP.onMsg = function(msg) {
+      if (!msg || !msg.type) return;
+
+      // 屏蔽上一版废弃的 V2 冲突包，防止干扰原版结算
+      if (msg.type === "TURN_LOCK_V2" || msg.type === "TURN_SYNC_V2") return;
+
+      if (msg.type === "REVEAL_MOVE_TAG") {
+        oppLastMoveName = msg.moveName || oppLastMoveName;
+        return;
+      }
+
+      if (msg.type === "TURN_LOCK" && msg.move) {
+        oppLastMoveName = msg.move.name || oppLastMoveName;
+      }
+
+      const rndBefore = Game.rnd;
+      _cleanOnMsg(msg);
+
+      // 原版结算完成使回合号递增后，立刻解除本回合锁定并触发【左我右敌】半屏交锋揭示！
+      if (Game.rnd > rndBefore) {
+        Game.turnLocked = false;
+        this.myTurnLock = false;
+        const mySk = DeviceProfile.getEquippedSkin(myLastMoveName, false);
+        const oppSk = null;
+        if (typeof DualSplitReveal !== "undefined") {
+          DualSplitReveal.trigger(myLastMoveName || "出招", oppLastMoveName || "出招", mySk, oppSk);
+        }
+        Game.renderBattle();
+        if (typeof window.SyncTurnLockUI === "function") window.SyncTurnLockUI();
+      }
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
