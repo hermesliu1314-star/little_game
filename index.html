@@ -9167,6 +9167,214 @@ Game.endMatch = function(p1Won, lastMsg) {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   1. 硬件真随机熵池 + 内存级只读锁：从物理层面彻底根除双端命格/天赋/奥义相同
+   ========================================================================== */
+(function lockHardwareRandomDraft() {
+  // 使用浏览器硬件真随机数生成器 (crypto.getRandomValues)，绝不依赖时间或相同种子
+  function cryptoPick3(pool) {
+    const arr = pool.slice();
+    const randBuf = new Uint32Array(arr.length);
+    window.crypto.getRandomValues(randBuf);
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = randBuf[i] % (i + 1);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr.slice(0, 3);
+  }
+
+  function sealLocalDraftPools(draftObj) {
+    if (!draftObj || draftObj._hardwareSealed) return;
+    const myD = cryptoPick3(DESTINIES);
+    const myS = cryptoPick3(SPEC_POOL);
+    const myU = cryptoPick3(ULT_POOL);
+
+    // 将 poolD / poolS / poolU 锁死为只读属性，任何外部 MQTT 包都无法覆盖篡改！
+    Object.defineProperties(draftObj, {
+      _hardwareSealed: { value: true, enumerable: false },
+      poolD: { get() { return myD; }, set() {}, configurable: true },
+      poolS: { get() { return myS; }, set() {}, configurable: true },
+      poolU: { get() { return myU; }, set() {}, configurable: true }
+    });
+
+    const rIdx = new Uint32Array(3);
+    window.crypto.getRandomValues(rIdx);
+    draftObj.chosen = {
+      d: myD[rIdx[0] % myD.length],
+      s: myS[rIdx[1] % myS.length],
+      u: myU[rIdx[2] % myU.length]
+    };
+  }
+
+  const _sealStartDraft = Game.startDraft.bind(Game);
+  Game.startDraft = function(mode, isOnline = false) {
+    _sealStartDraft(mode, isOnline);
+    if (this.draftState) {
+      sealLocalDraftPools(this.draftState);
+      if (typeof this.renderDraft === "function") this.renderDraft();
+    }
+  };
+
+  const _sealRenderDraft = Game.renderDraft.bind(Game);
+  Game.renderDraft = function() {
+    if (this.draftState && !this.draftState._hardwareSealed) {
+      sealLocalDraftPools(this.draftState);
+    }
+    _sealRenderDraft();
+  };
+})();
+</script>
+<script>
+/* ==========================================================================
+   2. 防刷新逃跑系统：实时存档快照 + 刷新后按月累加扣分(-1,-2,-3...) + 强制拉回比赛
+   ========================================================================== */
+const AntiRefreshGuard = {
+  STORAGE_KEY: "GE_V10_ACTIVE_MATCH_SNAP",
+
+  // 实时保存当前未结束的对局快照（选命格阶段 & 战斗每回合状态）
+  saveSnapshot() {
+    if (!MatchGuard || !MatchGuard.locked) return;
+    const isBattle = document.getElementById("screen-battle")?.classList.contains("active");
+    const isDraft = document.getElementById("screen-draft")?.classList.contains("active");
+    if (!isBattle && !isDraft) return;
+
+    const snap = {
+      ts: Date.now(),
+      phase: isBattle ? "BATTLE" : "DRAFT",
+      isOnline: Boolean(OnlinePVP && OnlinePVP.active),
+      roomCode: OnlinePVP?.code || "",
+      role: OnlinePVP?.role || "host",
+      isHost: Boolean(OnlinePVP?.isHost),
+      subMode: Game.subMode || "STANDARD",
+      rnd: Game.rnd || 1,
+      p1: Game.p1 ? JSON.parse(JSON.stringify(Game.p1)) : null,
+      p2: Game.p2 ? JSON.parse(JSON.stringify(Game.p2)) : null,
+      draftState: Game.draftState ? {
+        isOnline: Game.draftState.isOnline,
+        mode: Game.draftState.mode,
+        chosen: Game.draftState.chosen
+      } : null
+    };
+    try {
+      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(snap));
+    } catch (e) {}
+  },
+
+  clearSnapshot() {
+    try {
+      localStorage.removeItem(this.STORAGE_KEY);
+    } catch (e) {}
+  },
+
+  // 网页加载时检测是否存在未完赛快照：若有，执行按月累加扣分(-1,-2,-3...)并强制拉回原比赛！
+  checkAndRestoreOnBoot() {
+    let raw = null;
+    try { raw = localStorage.getItem(this.STORAGE_KEY); } catch (e) {}
+    if (!raw) return;
+
+    let snap = null;
+    try { snap = JSON.parse(raw); } catch (e) {}
+    if (!snap || (Date.now() - snap.ts > 30 * 60 * 1000)) {
+      this.clearSnapshot();
+      return;
+    }
+
+    // 1. 按自然月统计恶意刷新次数，从 1 分开始每次 +1 累加扣除信誉分（-1, -2, -3...）
+    const d = CreditSystem.ensureData();
+    const curMonth = CreditSystem.getMonthKey();
+    if (d.refreshMonth !== curMonth) {
+      d.refreshMonth = curMonth;
+      d.monthlyRefreshes = 0;
+    }
+    d.monthlyRefreshes = (d.monthlyRefreshes || 0) + 1;
+    const penalty = d.monthlyRefreshes; // 第1次-1分，第2次-2分，第3次-3分...
+    CreditSystem.deductCredit(penalty, false);
+
+    // 2. 立即全屏锁定，强制拉回原比赛！
+    MatchGuard.setLock(true);
+    Game.closeModals();
+
+    setTimeout(() => {
+      alert(`⚠️ 检测到你在对局中刷新网页！\n本月第 ${penalty} 次对局刷新，已扣除 ${penalty} 分信誉分（及 ${penalty * 10} 星级经验），正在强制将你拉回原比赛！`);
+
+      if (snap.phase === "BATTLE" && snap.p1 && snap.p2) {
+        Game.subMode = snap.subMode;
+        Game.rnd = snap.rnd;
+        Game.p1 = snap.p1;
+        Game.p2 = snap.p2;
+        Game.navTo("screen-battle");
+        Game.renderBattle();
+      } else {
+        Game.startDraft(snap.subMode || "STANDARD", snap.isOnline);
+      }
+
+      // 若原对局是多人联机，自动重连原 4 位房间号信道并向对手广播重连同步包
+      if (snap.isOnline && snap.roomCode) {
+        OnlinePVP.code = snap.roomCode;
+        OnlinePVP.role = snap.role;
+        OnlinePVP.isHost = snap.isHost;
+        OnlinePVP.active = true;
+        OnlinePVP.topic = `gods_epoch_v10/room/${snap.roomCode}`;
+        OnlinePVP.connectBroker(() => {
+          OnlinePVP.client.subscribe(OnlinePVP.topic, { qos: 1 }, () => {
+            OnlinePVP.send({
+              type: "PLAYER_RECONNECTED",
+              nick: DeviceProfile.data.nickname,
+              penalty
+            });
+            Game.toast(`🌐 已强制重连回房间 [${snap.roomCode}] 继续对局！`);
+          });
+        });
+      }
+    }, 250);
+  }
+};
+
+// 监听对手断线刷新重连通知
+const _antiRefreshOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+OnlinePVP.onMsg = function(msg) {
+  if (msg && msg.type === "PLAYER_RECONNECTED") {
+    Game.toast(`⚠️ 对手【${msg.nick || "挑战者"}】刚才刷新网页已被系统扣除 ${msg.penalty} 分信誉分并强制拉回对局！`);
+    return;
+  }
+  _antiRefreshOnMsg(msg);
+};
+
+// 在开战、每回合渲染、以及页面即将刷新/关闭瞬间自动写入对局快照；正常结束/投降/强退时销毁快照
+const _snapRenderBattle = Game.renderBattle.bind(Game);
+Game.renderBattle = function() {
+  _snapRenderBattle();
+  AntiRefreshGuard.saveSnapshot();
+};
+
+const _snapStartDraft = Game.startDraft.bind(Game);
+Game.startDraft = function(mode, isOnline = false) {
+  _snapStartDraft(mode, isOnline);
+  AntiRefreshGuard.saveSnapshot();
+};
+
+window.addEventListener("beforeunload", () => {
+  AntiRefreshGuard.saveSnapshot();
+});
+
+const _snapEndMatch = Game.endMatch.bind(Game);
+Game.endMatch = function(p1Won, lastMsg) {
+  AntiRefreshGuard.clearSnapshot();
+  _snapEndMatch(p1Won, lastMsg);
+};
+
+const _snapForceQuit = CreditSystem.executeForceQuit.bind(CreditSystem);
+CreditSystem.executeForceQuit = function(penalty) {
+  AntiRefreshGuard.clearSnapshot();
+  _snapForceQuit(penalty);
+};
+
+// 页面初始化完成后立即检测并执行防刷新强制拉回
+window.addEventListener("DOMContentLoaded", () => {
+  setTimeout(() => AntiRefreshGuard.checkAndRestoreOnBoot(), 350);
+});
+</script>
 
 </body>
 </html>
