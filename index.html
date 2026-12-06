@@ -10903,6 +10903,48 @@ OnlinePVP.onMsg = function(msg) {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   修复：强制退出/投降扣除信誉分时，锁定当日恢复配额防止扣分瞬间被自动补回
+   ========================================================================== */
+(function fixCreditScoreDeductionBug() {
+  if (typeof CreditSystem === "undefined") return;
+
+  CreditSystem.deductCredit = function(pts, isForceQuitPenalty = false) {
+    const d = DeviceProfile.data;
+    if (d.creditScore === undefined) d.creditScore = 100;
+    if (d.creditExp === undefined) d.creditExp = 0;
+
+    // 先同步跨日/跨月日期标记，避免先扣分再跨日把分加回来
+    const today = this.getDayKey();
+    const curMonth = this.getMonthKey();
+    if (d.creditMonth !== curMonth) {
+      d.creditMonth = curMonth;
+      d.monthlyForceQuits = 0;
+    }
+    if (d.creditDay !== today) {
+      d.creditDay = today;
+      d.dailyRecovered = 0;
+    }
+
+    const loss = Math.max(1, Math.floor(pts));
+    d.creditScore = Math.max(0, Number(d.creditScore) - loss);
+    d.creditExp = Math.max(-1500, Number(d.creditExp) - loss * 10);
+
+    if (isForceQuitPenalty) {
+      d.monthlyForceQuits = (d.monthlyForceQuits || 0) + 1;
+    }
+
+    // 关键修复：将当日已恢复额度标记为当前星级上限，防止紧接着渲染大厅时立刻把刚扣的信誉分自动补满
+    const newStar = this.getStarInfo(d.creditExp);
+    d.dailyRecovered = Math.max(d.dailyRecovered || 0, newStar.dailyCap);
+
+    DeviceProfile.save();
+    this.renderHomeWidget();
+    Game.toast(`⚠️ 信誉分 -${loss}（当前 ${d.creditScore} 分 · 经验 -${loss * 10}，当前 ${newStar.star} 星）`);
+  };
+})();
+</script>
 
 </body>
 </html>
