@@ -9375,6 +9375,77 @@ window.addEventListener("DOMContentLoaded", () => {
   setTimeout(() => AntiRefreshGuard.checkAndRestoreOnBoot(), 350);
 });
 </script>
+<script>
+/* ==========================================================================
+   物理分池终极方案：把命格/天赋/奥义拆成完全互斥的【房主A池】与【挑战者B池】
+   ========================================================================== */
+(function splitMutuallyExclusiveDraftPools() {
+  // 按奇偶索引把任意池子彻底拆成互不相交的两半（A池 vs B池）
+  function getPartitionedPool(fullPool, isClientSide) {
+    if (!Array.isArray(fullPool) || fullPool.length < 6) return fullPool.slice();
+    const partA = fullPool.filter((_, idx) => idx % 2 === 0); // 偶数位：房主专属池
+    const partB = fullPool.filter((_, idx) => idx % 2 === 1); // 奇数位：挑战者专属池
+    return isClientSide ? partB : partA;
+  }
+
+  function pick3FromSubPool(subPool) {
+    const arr = subPool.slice();
+    const buf = new Uint32Array(arr.length);
+    window.crypto.getRandomValues(buf);
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = buf[i] % (i + 1);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr.slice(0, 3);
+  }
+
+  function applyExclusiveSplit(draftObj) {
+    if (!draftObj) return;
+    // 判断当前设备是挑战者(client)还是房主(host)
+    const isClient = Boolean(OnlinePVP && OnlinePVP.role === "client" && !OnlinePVP.isHost);
+
+    const subD = getPartitionedPool(DESTINIES, isClient);
+    const subS = getPartitionedPool(SPEC_POOL, isClient);
+    const subU = getPartitionedPool(ULT_POOL, isClient);
+
+    const pickedD = pick3FromSubPool(subD);
+    const pickedS = pick3FromSubPool(subS);
+    const pickedU = pick3FromSubPool(subU);
+
+    // 强制重定义只读属性，锁定为各自专属分池抽出的3张卡
+    Object.defineProperties(draftObj, {
+      _splitPoolApplied: { value: true, configurable: true },
+      poolD: { get() { return pickedD; }, set() {}, configurable: true },
+      poolS: { get() { return pickedS; }, set() {}, configurable: true },
+      poolU: { get() { return pickedU; }, set() {}, configurable: true }
+    });
+
+    draftObj.chosen = {
+      d: pickedD[0],
+      s: pickedS[0],
+      u: pickedU[0]
+    };
+  }
+
+  // 接管 startDraft 与 renderDraft，确保无论是房主开房还是挑战者进房，一律进入各自专属互斥分池
+  const _splitStartDraft = Game.startDraft.bind(Game);
+  Game.startDraft = function(mode, isOnline = false) {
+    _splitStartDraft(mode, isOnline);
+    if (this.draftState) {
+      applyExclusiveSplit(this.draftState);
+      if (typeof this.renderDraft === "function") this.renderDraft();
+    }
+  };
+
+  const _splitRenderDraft = Game.renderDraft.bind(Game);
+  Game.renderDraft = function() {
+    if (this.draftState && !this.draftState._splitPoolApplied) {
+      applyExclusiveSplit(this.draftState);
+    }
+    _splitRenderDraft();
+  };
+})();
+</script>
 
 </body>
 </html>
