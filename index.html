@@ -6277,6 +6277,1330 @@ Game.openSkins = function(filter = "珍品典藏") {
   SkinPagination.render(filter, 1);
 };
 </script>
+<script>
+/* ==========================================================================
+   1. 修复 PC 端鼠标坐标锁死问题，恢复【同时间仅支持一个鼠标伴生】设定
+   ========================================================================== */
+const REAL_MOBILE_OR_IPAD = /iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+if (!REAL_MOBILE_OR_IPAD) {
+  let _mx = -100, _my = -100;
+  Object.defineProperty(VFX.mouse, "x", { get() { return _mx; }, set(v) { _mx = v; }, configurable: true });
+  Object.defineProperty(VFX.mouse, "y", { get() { return _my; }, set(v) { _my = v; }, configurable: true });
+}
+
+// 升级常态唯一鼠标伴生绘制器（支持 5 大珍品典藏各自独一无二的鼠标伴生形状）
+const _origVfxLoop = VFX.loop.bind(VFX);
+VFX.loop = function() {
+  const soleIdle = !REAL_MOBILE_OR_IPAD && DeviceProfile.data ? DeviceProfile.data.activeIdleSkin : "";
+  // 临时接管新珍品典藏 sk_exq_worlds_end 的双子时空棱镜伴生
+  if (soleIdle === "sk_exq_worlds_end" && !this.mouse.down && this.mouse.x > 0) {
+    const ctx = this.ctx, t = performance.now() * 0.0045;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (let k = 0; k < 2; k++) {
+      const a = t * 1.5 + k * Math.PI;
+      const px = this.mouse.x + Math.cos(a) * 30, py = this.mouse.y + Math.sin(a) * 30;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(t * (k === 0 ? 2 : -2));
+      ctx.strokeStyle = k === 0 ? "#00f2fe" : "#ff85a2";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-8, -8, 16, 16);
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeStyle = "#ffd700";
+      ctx.strokeRect(-6, -6, 12, 12);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  _origVfxLoop();
+};
+
+// 修复皮肤工坊 PC 端显示【✨ 使用/试看伴生】按钮（支持 5 大珍品典藏，严格单选互斥）
+if (typeof SkinPagination !== "undefined") {
+  const _origSkinRender = SkinPagination.render.bind(SkinPagination);
+  SkinPagination.render = function(filter = this.curFilter, page = this.page) {
+    _origSkinRender(filter, page);
+    if (REAL_MOBILE_OR_IPAD) return;
+    const owned = DeviceProfile.data.ownedSkins || [];
+    document.querySelectorAll("#skin-grid .card-3d").forEach(card => {
+      const name = card.querySelector(".card-head span")?.textContent?.trim();
+      const sk = WEAPON_SKINS.find(s => s.name === name);
+      if (sk && sk.tier === "珍品典藏" && sk.id !== "sk_god_of_ach") {
+        const btnBox = card.querySelector("div[style*='margin-top:6px']");
+        if (btnBox && !btnBox.innerHTML.includes("伴生") && !btnBox.innerHTML.includes("中")) {
+          const isSole = DeviceProfile.data.activeIdleSkin === sk.id;
+          const v = owned.includes(sk.id) ? "使用" : "试看";
+          const b = document.createElement("button");
+          b.className = "tab-btn";
+          b.textContent = isSole ? `✔ ${v}中` : `✨ ${v}伴生`;
+          b.onclick = () => {
+            DeviceProfile.setSingleIdleSkin(isSole ? "" : sk.id);
+            SkinPagination.render(this.curFilter, this.page);
+          };
+          btnBox.insertBefore(b, btnBox.children[1]);
+        }
+      }
+    });
+  };
+}
+
+/* ==========================================================================
+   2. 独立皮肤专属特效调度器 (SkinFXRegistry)：每款皮肤独享定制形状演出
+   ========================================================================== */
+const SkinFXRegistry = {};
+
+const _baseFinaleDispatch = VFX.renderFinale.bind(VFX);
+VFX.renderFinale = function(ctx) {
+  if (!this.finale) return;
+  const sk = this.finale.skin;
+  const el = performance.now() - this.finale.start;
+  if (el >= this.finale.dur) { this.finale = null; return; }
+  const prog = el / this.finale.dur;
+  const fade = prog < 0.06 ? prog / 0.06 : (prog > 0.86 ? (1 - prog) / 0.14 : 1);
+  const w = window.innerWidth, h = window.innerHeight;
+  const cx = w / 2, cy = h * 0.48;
+  const t = el * 0.0035;
+
+  if (sk && SkinFXRegistry[sk.id]) {
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.globalCompositeOperation = "lighter";
+    SkinFXRegistry[sk.id](ctx, { w, h, cx, cy, t, el, prog, fade, sk, vfx: this });
+    ctx.restore();
+    return;
+  }
+  _baseFinaleDispatch(ctx);
+};
+</script>
+<script>
+SkinFXRegistry["sk_god_of_ach"] = function(ctx, { w, h, cx, cy, t, fade, vfx }) {
+  // 1. 神圣黄金圣光天幕与双翼光轮
+  const aura = ctx.createRadialGradient(cx, cy, 10, cx, cy, 340);
+  aura.addColorStop(0, "rgba(255,250,205,0.85)");
+  aura.addColorStop(0.45, "rgba(255,215,0,0.35)");
+  aura.addColorStop(1, "transparent");
+  ctx.fillStyle = aura;
+  ctx.fillRect(0, 0, w, h);
+
+  // 2. 圣杯两侧展开三对黄金天使光翼
+  for (let side = -1; side <= 1; side += 2) {
+    for (let wing = 0; wing < 3; wing++) {
+      ctx.strokeStyle = wing === 0 ? "#ffffff" : "#ffd700";
+      ctx.lineWidth = 6 - wing * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 42, cy - 20 + wing * 22);
+      ctx.bezierCurveTo(cx + side * (220 + wing * 40), cy - 150 + wing * 25, cx + side * (280 + wing * 30), cy + 10, cx + side * 130, cy + 75);
+      ctx.stroke();
+    }
+  }
+
+  // 3. 悬浮于圣杯上方的五尖皇家黄金王冠
+  const crownY = cy - 135 + Math.sin(t * 2) * 8;
+  ctx.fillStyle = "#ffd700";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 52, crownY + 28);
+  ctx.lineTo(cx - 62, crownY - 12);
+  ctx.lineTo(cx - 28, crownY + 8);
+  ctx.lineTo(cx, crownY - 26);
+  ctx.lineTo(cx + 28, crownY + 8);
+  ctx.lineTo(cx + 62, crownY - 12);
+  ctx.lineTo(cx + 52, crownY + 28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 4. 中央巨型雕花万古荣耀黄金圣杯本体
+  ctx.fillStyle = "#ffd700";
+  ctx.beginPath();
+  ctx.moveTo(cx - 64, cy - 85);
+  ctx.lineTo(cx + 64, cy - 85);
+  ctx.bezierCurveTo(cx + 60, cy + 5, cx + 22, cy + 28, cx + 14, cy + 45);
+  ctx.lineTo(cx + 14, cy + 105);
+  ctx.lineTo(cx + 58, cy + 125);
+  ctx.lineTo(cx - 58, cy + 125);
+  ctx.lineTo(cx - 14, cy + 105);
+  ctx.lineTo(cx - 14, cy + 45);
+  ctx.bezierCurveTo(cx - 22, cy + 28, cx - 60, cy + 5, cx - 64, cy - 85);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 5. 漫天飘落的黄金荣耀星辉雨
+  if (Math.random() < 0.85) {
+    vfx.particles.push({ x: Math.random() * w, y: -15, vx: (Math.random() - 0.5) * 2, vy: 3.5 + Math.random() * 4, life: 85, maxLife: 85, size: 5, col: Math.random() < 0.5 ? "#ffd700" : "#ffffff", trail: [] });
+  }
+};
+</script>
+<script>
+SkinFXRegistry["sk_knife_sakura"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 绯红满月背景
+  ctx.fillStyle = "rgba(255, 133, 162, 0.25)";
+  ctx.beginPath();
+  ctx.arc(cx, cy - 30, 145, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ff85a2";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // 2. 居合拔刀新月斩痕与太刀刀身
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 190, -0.75, 0.75);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.48 + Math.sin(t) * 0.04);
+  // 刀柄与黄金刀镡
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(-165, -7, 65, 14);
+  ctx.fillStyle = "#ffd700";
+  ctx.fillRect(-102, -22, 10, 44);
+  // 绯樱太刀长刃
+  ctx.fillStyle = "#ffe4e6";
+  ctx.beginPath();
+  ctx.moveTo(-92, -8);
+  ctx.lineTo(185, -5);
+  ctx.lineTo(215, 4);
+  ctx.lineTo(-92, 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // 3. 漫天旋转五瓣绯樱花瓣雨
+  for (let i = 0; i < 14; i++) {
+    const px = ((i * 137 + t * 90) % w);
+    const py = ((i * 97 + t * 140) % h);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(t * 2 + i);
+    ctx.fillStyle = i % 2 === 0 ? "#ff85a2" : "#ffc2d1";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 9, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+};
+</script>
+<script>
+SkinFXRegistry["sk_knife_cyber"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 赛博全息六边形靶环与十字准星
+  ctx.strokeStyle = "#00f2fe";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let k = 0; k <= 6; k++) {
+    const a = t * 0.8 + (k * Math.PI) / 3;
+    const x = cx + Math.cos(a) * 165, y = cy + Math.sin(a) * 165;
+    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // 2. 高频离子太刀斜劈次元裂缝
+  ctx.strokeStyle = "#ff00ff";
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.moveTo(cx - 280, cy + 140);
+  ctx.lineTo(cx + 280, cy - 140);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.46);
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(-170, -10, 75, 20);
+  ctx.fillStyle = "#00f2fe";
+  ctx.fillRect(-95, -24, 12, 48);
+  // 离子光刃核心
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(-83, -7, 270, 14);
+  ctx.strokeStyle = "#00f2fe";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(-83, -11, 275, 22);
+  ctx.restore();
+
+  // 3. 赛博霓虹数据方块矩阵
+  for (let i = 0; i < 16; i++) {
+    const bx = (i * 173) % w;
+    const by = ((i * 89 + t * 220) % h);
+    ctx.fillStyle = i % 2 === 0 ? "#00f2fe" : "#ff00ff";
+    ctx.fillRect(bx, by, 6, 18);
+  }
+};
+</script>
+<script>
+SkinFXRegistry["sk_knife_gold"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 帝王黄金王冠光印
+  ctx.strokeStyle = "#ffd700";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 155, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 2. 交叉的帝王黄金双裁决匕首
+  [-0.55, 0.55].forEach(ang => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    // 宝石握柄与黄金护手
+    ctx.fillStyle = "#b91c1c";
+    ctx.fillRect(-10, 55, 20, 65);
+    ctx.fillStyle = "#ffd700";
+    ctx.fillRect(-36, 45, 72, 12);
+    // 黄金双刃宽剑身
+    ctx.fillStyle = "#fef08a";
+    ctx.beginPath();
+    ctx.moveTo(-20, 45);
+    ctx.lineTo(20, 45);
+    ctx.lineTo(14, -120);
+    ctx.lineTo(0, -155);
+    ctx.lineTo(-14, -120);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  if (Math.random() < 0.7) {
+    vfx.particles.push({ x: cx + (Math.random() - 0.5) * 320, y: cy + (Math.random() - 0.5) * 260, vx: 0, vy: -2.5, life: 55, maxLife: 55, size: 4.5, col: "#ffd700", trail: [] });
+  }
+};
+</script>
+<script>
+SkinFXRegistry["sk_gun_galaxy"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 巨型银河天文狙击镜准星
+  ctx.strokeStyle = "#a29bfe";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 165, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = "#00f2fe";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 110, t, t + Math.PI * 1.6);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 210, cy); ctx.lineTo(cx + 210, cy);
+  ctx.moveTo(cx, cy - 210); ctx.lineTo(cx, cy + 210);
+  ctx.stroke();
+
+  // 2. 贯穿全屏的银河星尘轨道炮光束
+  const beam = ctx.createLinearGradient(0, cy - 38, 0, cy + 38);
+  beam.addColorStop(0, "transparent");
+  beam.addColorStop(0.5, "#ffffff");
+  beam.addColorStop(1, "transparent");
+  ctx.fillStyle = beam;
+  ctx.fillRect(0, cy - 38, w, 76);
+
+  if (Math.random() < 0.8) {
+    vfx.particles.push({ x: Math.random() * w, y: cy + (Math.random() - 0.5) * 90, vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 3, life: 45, maxLife: 45, size: 4, col: "#a29bfe", trail: [] });
+  }
+};
+</script>
+<script>
+SkinFXRegistry["sk_gun_crimson"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 猩红血月本体与暗影狼牙光环
+  ctx.fillStyle = "rgba(255, 71, 87, 0.35)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 145, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ff4757";
+  ctx.lineWidth = 6;
+  ctx.stroke();
+
+  // 2. 四角狼牙锁定准星
+  for (let k = 0; k < 4; k++) {
+    const a = t * 0.7 + (k * Math.PI) / 2;
+    const tx = cx + Math.cos(a) * 145, ty = cy + Math.sin(a) * 145;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(tx, ty, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 3. 猩红穿甲弹破空射线
+  ctx.strokeStyle = "#ff4757";
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.moveTo(0, cy); ctx.lineTo(w, cy);
+  ctx.stroke();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 5;
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_gun_frost"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 六瓣精雕雪花结晶阵
+  ctx.strokeStyle = "#74b9ff";
+  ctx.lineWidth = 4;
+  for (let k = 0; k < 6; k++) {
+    const a = t * 0.5 + (k * Math.PI) / 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * 175, cy + Math.sin(a) * 175);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 95, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 2. 冰晶巨炮菱形弹头与冰霜冲击波
+  ctx.fillStyle = "rgba(116, 185, 255, 0.55)";
+  ctx.beginPath();
+  ctx.moveTo(cx - 260, cy - 26);
+  ctx.lineTo(cx + 220, cy - 26);
+  ctx.lineTo(cx + 290, cy);
+  ctx.lineTo(cx + 220, cy + 26);
+  ctx.lineTo(cx - 260, cy + 26);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_dgun_angel"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 圣洁十二翼天使光羽展开
+  for (let side = -1; side <= 1; side += 2) {
+    for (let i = 0; i < 4; i++) {
+      ctx.strokeStyle = i === 0 ? "#ffffff" : "#ffeaa7";
+      ctx.lineWidth = 6 - i;
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 30, cy - 30 + i * 24);
+      ctx.bezierCurveTo(cx + side * (210 + i * 35), cy - 160 + i * 30, cx + side * (290 + i * 25), cy + 20, cx + side * 120, cy + 85);
+      ctx.stroke();
+    }
+  }
+
+  // 2. 头顶神圣天使光环与交叉圣光弹幕
+  ctx.strokeStyle = "#ffd700";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 135, 78, 22, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(cx - 240, cy - 110); ctx.lineTo(cx + 240, cy + 110);
+  ctx.moveTo(cx - 240, cy + 110); ctx.lineTo(cx + 240, cy - 110);
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_dgun_cyber"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 粉蓝双色赛博全息靶环
+  ctx.strokeStyle = "#ff007f";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(cx - 85, cy, 105, t, t + Math.PI * 1.7);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#00f2fe";
+  ctx.beginPath();
+  ctx.arc(cx + 85, cy, 105, -t, -t + Math.PI * 1.7);
+  ctx.stroke();
+
+  // 2. 交错穿梭的霓虹双色弹道轨迹
+  for (let i = -3; i <= 3; i++) {
+    ctx.strokeStyle = i % 2 === 0 ? "#ff007f" : "#00f2fe";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 320, cy + i * 26);
+    ctx.lineTo(cx + 320, cy - i * 18);
+    ctx.stroke();
+  }
+};
+</script>
+<script>
+SkinFXRegistry["sk_thunder_purple"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 顶部紫霄雷云漩涡
+  ctx.strokeStyle = "#be2edd";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.ellipse(cx, h * 0.14, 240, 42, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 2. 九天劈落的锯齿紫霄雷柱
+  [-180, -90, 0, 90, 180].forEach((ox, idx) => {
+    ctx.strokeStyle = idx === 2 ? "#ffffff" : "#be2edd";
+    ctx.lineWidth = idx === 2 ? 12 : 6;
+    ctx.beginPath();
+    let lx = cx + ox, ly = h * 0.14;
+    ctx.moveTo(lx, ly);
+    for (let step = 1; step <= 6; step++) {
+      lx += Math.sin(t * 15 + step + idx) * 28;
+      ly += (h * 0.72) / 6;
+      ctx.lineTo(lx, ly);
+    }
+    ctx.stroke();
+  });
+};
+</script>
+<script>
+SkinFXRegistry["sk_thunder_gold"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 雷神六鼓黄金雷轮
+  ctx.strokeStyle = "#ffd700";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 30, 165, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 2. 贯穿天地的黄金雷神之矛
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(cx, h * 0.85);
+  ctx.lineTo(cx - 28, h * 0.62);
+  ctx.lineTo(cx - 12, h * 0.62);
+  ctx.lineTo(cx - 12, h * 0.1);
+  ctx.lineTo(cx + 12, h * 0.1);
+  ctx.lineTo(cx + 12, h * 0.62);
+  ctx.lineTo(cx + 28, h * 0.62);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#ffd700";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_dragon_gold"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 盘旋腾空的太古黄金神龙龙躯
+  ctx.strokeStyle = "#ffd700";
+  ctx.lineWidth = 14;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let i = 0; i <= 24; i++) {
+    const p = i / 24;
+    const dx = cx - 260 + p * 520;
+    const dy = cy - 40 + Math.sin(p * Math.PI * 3 + t * 2) * 75;
+    if (i === 0) ctx.moveTo(dx, dy); else ctx.lineTo(dx, dy);
+  }
+  ctx.stroke();
+
+  // 2. 威严祖龙龙首与双角
+  const hx = cx + 260, hy = cy - 40 + Math.sin(Math.PI * 3 + t * 2) * 75;
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(hx - 20, hy - 22); ctx.lineTo(hx + 45, hy); ctx.lineTo(hx - 20, hy + 22);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(hx - 15, hy - 18); ctx.lineTo(hx - 55, hy - 55);
+  ctx.moveTo(hx - 15, hy + 18); ctx.lineTo(hx - 55, hy + 55);
+  ctx.stroke();
+
+  // 3. 祖龙口吐黄金真火龙息
+  const breath = ctx.createLinearGradient(hx + 35, hy, w, hy);
+  breath.addColorStop(0, "#ffffff"); breath.addColorStop(0.5, "#ffd700"); breath.addColorStop(1, "transparent");
+  ctx.fillStyle = breath;
+  ctx.fillRect(hx + 35, hy - 28, w - hx, 56);
+};
+</script>
+<script>
+SkinFXRegistry["sk_dragon_void"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 暗黑机械龙展开钢铁锯齿双翼
+  ctx.strokeStyle = "#be2edd";
+  ctx.lineWidth = 6;
+  [-1, 1].forEach(side => {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 20);
+    ctx.lineTo(cx + side * 160, cy - 150);
+    ctx.lineTo(cx + side * 290, cy - 40);
+    ctx.lineTo(cx + side * 210, cy + 40);
+    ctx.lineTo(cx + side * 120, cy - 10);
+    ctx.closePath();
+    ctx.stroke();
+  });
+
+  // 2. 胸口核融反应堆与灭世紫红龙炎
+  ctx.fillStyle = "#ff007f";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 42 + Math.sin(t * 6) * 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_energy_nature"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 盘根错节的翡翠世界树主干与枝桠
+  ctx.strokeStyle = "#2ecc71";
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.moveTo(cx, h * 0.85); ctx.lineTo(cx, cy - 30);
+  ctx.moveTo(cx, cy + 10); ctx.lineTo(cx - 140, cy - 110);
+  ctx.moveTo(cx, cy + 10); ctx.lineTo(cx + 140, cy - 110);
+  ctx.moveTo(cx, cy - 30); ctx.lineTo(cx - 90, cy - 160);
+  ctx.moveTo(cx, cy - 30); ctx.lineTo(cx + 90, cy - 160);
+  ctx.stroke();
+
+  // 2. 树冠翡翠生命光晕
+  ctx.fillStyle = "rgba(46, 204, 113, 0.35)";
+  ctx.beginPath();
+  ctx.arc(cx, cy - 95, 165, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#a7f3d0";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_energy_star"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 三重倾斜行星轨道与运转星体
+  [0.4, -0.4, 0].forEach((ang, idx) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    ctx.strokeStyle = idx === 0 ? "#00f2fe" : (idx === 1 ? "#ffd700" : "#a29bfe");
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 220, 68, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    const px = Math.cos(t * 2 + idx * 2) * 220, py = Math.sin(t * 2 + idx * 2) * 68;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  });
+
+  // 2. 中央超新星恒星火球
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.arc(cx, cy, 48, 0, Math.PI * 2); ctx.fill();
+};
+</script>
+<script>
+SkinFXRegistry["sk_shield_hex"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 绘制蜂巢六边形量子护盾阵列
+  const r = 68;
+  const offsets = [[0,0], [-105,-60], [105,-60], [-105,60], [105,60], [0,-120], [0,120]];
+  offsets.forEach(([ox, oy], idx) => {
+    ctx.strokeStyle = idx === 0 ? "#ffffff" : "#00f2fe";
+    ctx.lineWidth = idx === 0 ? 5 : 3;
+    ctx.beginPath();
+    for (let k = 0; k <= 6; k++) {
+      const a = (k * Math.PI) / 3;
+      const hx = cx + ox + Math.cos(a) * r, hy = cy + oy + Math.sin(a) * r;
+      if (k === 0) ctx.moveTo(hx, hy); else ctx.lineTo(hx, hy);
+    }
+    ctx.stroke();
+  });
+};
+</script>
+<script>
+SkinFXRegistry["sk_shield_holy"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 巨型黄金皇家鸢尾大盾轮廓
+  ctx.fillStyle = "rgba(255, 215, 0, 0.25)";
+  ctx.strokeStyle = "#ffd700";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(cx - 125, cy - 135);
+  ctx.lineTo(cx + 125, cy - 135);
+  ctx.lineTo(cx + 125, cy + 20);
+  ctx.quadraticCurveTo(cx + 110, cy + 125, cx, cy + 175);
+  ctx.quadraticCurveTo(cx - 110, cy + 125, cx - 125, cy + 20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 2. 盾面神圣黄金十字架
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(cx - 14, cy - 105, 28, 220);
+  ctx.fillRect(cx - 85, cy - 35, 170, 28);
+};
+</script>
+<script>
+SkinFXRegistry["sk_absorb_hole"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 四道螺旋吸入黑洞中心的暗紫引力臂
+  for (let arm = 0; arm < 4; arm++) {
+    ctx.strokeStyle = arm % 2 === 0 ? "#be2edd" : "#a29bfe";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (let step = 0; step <= 30; step++) {
+      const r = 240 - step * 7.2;
+      const a = t * 2.5 + arm * (Math.PI / 2) + step * 0.22;
+      const sx = cx + Math.cos(a) * r, sy = cy + Math.sin(a) * r;
+      if (step === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+  }
+
+  // 2. 中央漆黑事件视界与亮白引力环
+  ctx.fillStyle = "#020408";
+  ctx.beginPath(); ctx.arc(cx, cy, 46, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 4; ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_reflect_mirror"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 环绕周身的八面浮空水晶反射棱镜
+  for (let i = 0; i < 8; i++) {
+    const a = t * 0.6 + (i * Math.PI) / 4;
+    const mx = cx + Math.cos(a) * 165, my = cy + Math.sin(a) * 165;
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(a + Math.PI / 2);
+    ctx.fillStyle = "rgba(0, 242, 254, 0.35)";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, -32); ctx.lineTo(14, 0); ctx.lineTo(0, 32); ctx.lineTo(-14, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. 镜面之间来回折返的激光反射光网
+  ctx.strokeStyle = "#00f2fe";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i <= 8; i++) {
+    const a = t * 0.6 + ((i * 3) % 8) * (Math.PI / 4);
+    const px = cx + Math.cos(a) * 165, py = cy + Math.sin(a) * 165;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_slash_void"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 斜向撕裂宇宙的锯齿状紫罗兰次元裂隙
+  ctx.fillStyle = "#05070d";
+  ctx.strokeStyle = "#a29bfe";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(cx - 280, cy + 160);
+  ctx.lineTo(cx - 80, cy + 15);
+  ctx.lineTo(cx - 110, cy - 15);
+  ctx.lineTo(cx + 280, cy - 160);
+  ctx.lineTo(cx + 95, cy - 10);
+  ctx.lineTo(cx + 125, cy + 25);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 2. 裂隙边缘迸发的星紫电弧
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_slash_flame"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 绽放的八瓣红莲业火光焰
+  for (let k = 0; k < 8; k++) {
+    const a = t + (k * Math.PI) / 4;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(a);
+    ctx.fillStyle = k % 2 === 0 ? "rgba(255, 71, 87, 0.45)" : "rgba(255, 159, 67, 0.4)";
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.quadraticCurveTo(55, -80, 0, -175); ctx.quadraticCurveTo(-55, -80, 0, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 2. 中央赤红烈焰十字斩痕
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(cx - 220, cy + 110); ctx.lineTo(cx + 220, cy - 110);
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_hook_gold"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 三个悬浮黄金空间波纹门扉
+  [[cx - 190, cy - 90], [cx - 220, cy + 10], [cx - 190, cy + 110]].forEach(([gx, gy]) => {
+    ctx.strokeStyle = "#ffd700";
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(gx, gy, 44, 0, Math.PI * 2); ctx.stroke();
+
+    // 从门扉射出的黄金天之锁链与矛尖
+    ctx.strokeStyle = "#fef08a";
+    ctx.lineWidth = 6;
+    ctx.setLineDash([14, 8]);
+    ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(cx + 240, cy); ctx.stroke();
+    ctx.setLineDash([]);
+  });
+
+  // 2. 锁链前端黄金三叉矛头
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(cx + 240, cy - 18); ctx.lineTo(cx + 295, cy); ctx.lineTo(cx + 240, cy + 18);
+  ctx.closePath(); ctx.fill();
+};
+</script>
+<script>
+SkinFXRegistry["sk_hook_cyber"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 量子激光锁链与三爪机械能量钩
+  ctx.strokeStyle = "#00f2fe";
+  ctx.lineWidth = 8;
+  ctx.beginPath(); ctx.moveTo(cx - 290, cy); ctx.lineTo(cx + 150, cy); ctx.stroke();
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(cx + 150, cy); ctx.lineTo(cx + 210, cy - 55); ctx.lineTo(cx + 245, cy - 35);
+  ctx.moveTo(cx + 150, cy); ctx.lineTo(cx + 250, cy);
+  ctx.moveTo(cx + 150, cy); ctx.lineTo(cx + 210, cy + 55); ctx.lineTo(cx + 245, cy + 35);
+  ctx.stroke();
+
+  // 2. 目标区域全息锁定方框
+  ctx.strokeStyle = "#ff007f";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(cx + 165, cy - 75, 110, 150);
+};
+</script>
+<script>
+SkinFXRegistry["sk_draw_rose"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 盛放的多层绯红玫瑰花瓣图腾
+  for (let ring = 3; ring >= 1; ring--) {
+    const r = ring * 45;
+    ctx.strokeStyle = ring === 1 ? "#ffffff" : "#ff85a2";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let a = 0; a <= Math.PI * 2 + 0.1; a += 0.1) {
+      const wave = Math.sin(a * 5 + t * 2 + ring) * 14;
+      const px = cx + Math.cos(a) * (r + wave), py = cy + Math.sin(a) * (r + wave);
+      if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // 2. 玫瑰花蕊黄金准星
+  ctx.fillStyle = "#ff4757";
+  ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.fill();
+};
+</script>
+<script>
+SkinFXRegistry["sk_over_nova"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 十六道高能恒星伽马辐射射线
+  for (let i = 0; i < 16; i++) {
+    const a = t * 1.2 + (i * Math.PI) / 8;
+    ctx.strokeStyle = i % 2 === 0 ? "#ff9f43" : "#ffd700";
+    ctx.lineWidth = i % 2 === 0 ? 6 : 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * 260, cy + Math.sin(a) * 260);
+    ctx.stroke();
+  }
+
+  // 2. 向外扩散的超新星双层等离子冲击环
+  const pulseR = 70 + ((t * 90) % 140);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(cx, cy, pulseR, 0, Math.PI * 2); ctx.stroke();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.arc(cx, cy, 42, 0, Math.PI * 2); ctx.fill();
+};
+</script>
+<script>
+SkinFXRegistry["sk_met_apoc"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 划破天穹的紫红焰尾轨迹
+  const tail = ctx.createLinearGradient(cx + 260, cy - 220, cx - 40, cy + 40);
+  tail.addColorStop(0, "transparent");
+  tail.addColorStop(0.5, "rgba(255, 0, 127, 0.55)");
+  tail.addColorStop(1, "#ffd700");
+  ctx.fillStyle = tail;
+  ctx.beginPath();
+  ctx.moveTo(cx + 290, cy - 250);
+  ctx.lineTo(cx - 10, cy + 75);
+  ctx.lineTo(cx - 85, cy + 10);
+  ctx.closePath();
+  ctx.fill();
+
+  // 2. 燃烧的灭世星陨巨核与双层爆裂波纹
+  ctx.fillStyle = "#ff007f";
+  ctx.beginPath(); ctx.arc(cx - 45, cy + 42, 48, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 4; ctx.stroke();
+
+  ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.ellipse(cx - 45, cy + 78, 175, 36, 0, 0, Math.PI * 2); ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_sdrag_frost"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 振翅盘旋的冰霜幼龙双翼轮廓
+  ctx.strokeStyle = "#74b9ff";
+  ctx.lineWidth = 5;
+  [-1, 1].forEach(side => {
+    ctx.beginPath();
+    ctx.moveTo(cx - 110, cy - 25);
+    ctx.quadraticCurveTo(cx - 110 + side * 85, cy - 115 + Math.sin(t * 5) * 18, cx - 110 + side * 145, cy - 45);
+    ctx.quadraticCurveTo(cx - 110 + side * 75, cy - 55, cx - 110, cy - 25);
+    ctx.stroke();
+  });
+
+  // 2. 冰龙喷吐的极寒星屑冰柱吐息
+  const breath = ctx.createLinearGradient(cx - 75, cy - 20, cx + 290, cy + 20);
+  breath.addColorStop(0, "#ffffff");
+  breath.addColorStop(0.5, "rgba(116, 185, 255, 0.75)");
+  breath.addColorStop(1, "transparent");
+  ctx.fillStyle = breath;
+  ctx.beginPath();
+  ctx.moveTo(cx - 75, cy - 28);
+  ctx.lineTo(cx + 290, cy - 75);
+  ctx.lineTo(cx + 290, cy + 55);
+  ctx.lineTo(cx - 75, cy - 12);
+  ctx.closePath();
+  ctx.fill();
+};
+</script>
+<script>
+SkinFXRegistry["sk_sword_dawn"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 圣剑背后的黎明破晓双层光轮
+  ctx.strokeStyle = "#ffeaa7";
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(cx, cy - 20, 155, 0, Math.PI * 2); ctx.stroke();
+
+  // 2. 竖立贯穿天地的黄金圣辉巨剑本体
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + 165);
+  ctx.lineTo(cx - 24, cy + 115);
+  ctx.lineTo(cx - 18, cy - 95);
+  ctx.lineTo(cx + 18, cy - 95);
+  ctx.lineTo(cx + 24, cy + 115);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 4; ctx.stroke();
+
+  // 3. 黄金天使翼形护手与剑柄
+  ctx.fillStyle = "#ffd700";
+  ctx.fillRect(cx - 78, cy - 108, 156, 16);
+  ctx.fillRect(cx - 9, cy - 165, 18, 58);
+};
+</script>
+<script>
+SkinFXRegistry["sk_end_omega"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 旋转的三重神谕法环
+  ctx.strokeStyle = "#be2edd";
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(cx, cy, 185, t, t + Math.PI * 1.75); ctx.stroke();
+
+  // 2. 中央发光的宇宙终焉欧米伽（Ω）巨型图腾
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 14;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(cx - 105, cy + 95);
+  ctx.lineTo(cx - 48, cy + 95);
+  ctx.arc(cx, cy - 10, 105, Math.PI * 0.68, Math.PI * 0.32, false);
+  ctx.lineTo(cx + 105, cy + 95);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#be2edd";
+  ctx.lineWidth = 6;
+  ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_all_dragon"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 双条黄金祖龙环绕中央神兵龙珠螺旋腾飞
+  for (let d = 0; d < 2; d++) {
+    ctx.strokeStyle = d === 0 ? "#ffd700" : "#ffffff";
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    for (let s = 0; s <= 36; s++) {
+      const a = t * 2 + d * Math.PI + s * 0.16;
+      const r = 45 + s * 4.2;
+      const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+      if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // 2. 中央炽亮祖龙内丹
+  ctx.fillStyle = "#ffd700";
+  ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 4; ctx.stroke();
+};
+</script>
+<script>
+SkinFXRegistry["sk_all_sakura"] = function(ctx, { w, h, cx, cy, t, vfx }) {
+  // 1. 环绕周身的十二把竖立绯樱灵剑剑阵
+  for (let i = 0; i < 12; i++) {
+    const a = t * 0.7 + (i * Math.PI) / 6;
+    const sx = cx + Math.cos(a) * 175, sy = cy + Math.sin(a) * 75;
+    ctx.fillStyle = i % 2 === 0 ? "#ff85a2" : "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 42);
+    ctx.lineTo(sx + 7, sy + 28);
+    ctx.lineTo(sx - 7, sy + 28);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // 2. 绯樱剑阵底座法环与樱瓣旋风
+  ctx.strokeStyle = "#ff85a2";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 15, 195, 82, 0, 0, Math.PI * 2);
+  ctx.stroke();
+};
+</script>
+<style>
+#epic-broadcast-bar {
+  position: fixed; top: 64px; left: 50%; transform: translateX(-50%) translateY(-20px) scale(0.94);
+  z-index: 9500; pointer-events: none; opacity: 0;
+  padding: 10px 30px; border-radius: 999px;
+  background: linear-gradient(90deg, rgba(9,13,22,0.08), rgba(15,23,42,0.96) 22%, rgba(15,23,42,0.96) 78%, rgba(9,13,22,0.08));
+  border-top: 1.5px solid var(--bc-col, #ffd700);
+  border-bottom: 1.5px solid var(--bc-col, #ffd700);
+  box-shadow: 0 8px 30px rgba(0,0,0,0.82), 0 0 20px var(--bc-col, #ffd700);
+  text-align: center; transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  max-width: 92vw;
+}
+#epic-broadcast-bar.active { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+@keyframes exqCardShimmer {
+  0% { box-shadow: 0 0 14px var(--c-col, #ffd700), inset 0 0 10px rgba(255,215,0,0.18); }
+  50% { box-shadow: 0 0 26px var(--c-col, #ffd700), inset 0 0 20px rgba(255,255,255,0.28); }
+  100% { box-shadow: 0 0 14px var(--c-col, #ffd700), inset 0 0 10px rgba(255,215,0,0.18); }
+}
+.exq-showcase-card {
+  background: radial-gradient(circle at 50% 0%, rgba(255,215,0,0.2), rgba(10,14,24,0.96) 76%) !important;
+  border: 2px solid var(--c-col, #ffd700) !important;
+  animation: exqCardShimmer 2.5s infinite ease-in-out;
+}
+</style>
+
+<script>
+const ExqSpecials = {};
+
+// 1. 四字诗意战局播报横幅控制器
+const BroadcastBanner = {
+  timer: null,
+  show(skinObj, triggerKey, customPlayerName = "") {
+    if (!skinObj || !ExqSpecials[skinObj.id]) return;
+    const spec = ExqSpecials[skinObj.id];
+    const line = spec.broadcasts[triggerKey] || spec.broadcasts.FINAL_KILL;
+    if (!line) return;
+
+    let bar = document.getElementById("epic-broadcast-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "epic-broadcast-bar";
+      document.body.appendChild(bar);
+    }
+    bar.style.setProperty("--bc-col", skinObj.col);
+    const who = customPlayerName || DeviceProfile.data?.nickname || "弈者";
+    bar.innerHTML = `
+      <div style="font-size:11px;font-weight:800;letter-spacing:2px;color:${skinObj.col};">
+        👑 珍品典藏 · ${skinObj.name} ｜ ${spec.tagMap[triggerKey] || "清辉落子"}
+      </div>
+      <div style="font-size:16px;font-weight:900;color:#ffffff;margin-top:3px;letter-spacing:3px;text-shadow:0 0 12px ${skinObj.col};">
+        「 ${line.replace("{P}", who)} 」
+      </div>`;
+    bar.classList.add("active");
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => bar.classList.remove("active"), 3800);
+  },
+
+  playIntro(skinId) {
+    const spec = ExqSpecials[skinId];
+    if (!spec) return;
+    try { spec.playSound(); } catch (e) {}
+    try { spec.playEntranceFX(); } catch (e) {}
+  }
+};
+
+// 2. 战前巡礼【珍品典藏】专属诗意流光卡面 + 自动播放出场仙音与动作
+const _exqShowcaseRender = SkinShowcase.render.bind(SkinShowcase);
+SkinShowcase.render = function() {
+  _exqShowcaseRender();
+  const slice = this.items.slice(this.page * this.perPage, (this.page + 1) * this.perPage);
+  const cards = document.querySelectorAll("#modal-uni-box .card-3d");
+
+  let firstExqId = "";
+  slice.forEach((it, idx) => {
+    const card = cards[idx];
+    if (card && it.sk && it.sk.tier === "珍品典藏" && ExqSpecials[it.sk.id]) {
+      if (!firstExqId) firstExqId = it.sk.id;
+      card.classList.add("exq-showcase-card");
+      const spec = ExqSpecials[it.sk.id];
+      card.insertAdjacentHTML("afterbegin", `
+        <div style="font-size:11px;font-weight:900;color:#ffd700;letter-spacing:2px;text-align:center;padding:2px 0;margin-bottom:4px;border-bottom:1px dashed rgba(255,215,0,0.38);">
+          ✦ 珍品典藏 · ${spec.motto} ✦
+        </div>`);
+      const foot = card.querySelector(".card-foot");
+      if (foot) {
+        foot.innerHTML = `
+          <button class="tab-btn" style="border-color:${it.sk.col};color:${it.sk.col};" onclick="BroadcastBanner.playIntro('${it.sk.id}')">🎵 聆听雅韵</button>
+          <button class="tab-btn" onclick="VFX.triggerCastOrKill(WEAPON_SKINS.find(x=>x.id==='${it.sk.id}'),'${it.sk.weapon}',1,true)">🎬 终幕画卷</button>`;
+      }
+    }
+  });
+  if (firstExqId) BroadcastBanner.playIntro(firstExqId);
+};
+
+// 3. 战局高光节点自动触发四字诗意播报
+const _exqConfirmRound = Game.confirmRound.bind(Game);
+Game.confirmRound = function() {
+  const moveName = this.queuedMove ? this.queuedMove.name : "";
+  const isVault = this.queuedMove ? this.queuedMove.kind === "VAULT" : false;
+  const sk = DeviceProfile.getEquippedSkin(moveName, isVault);
+  const hpBefore = this.p1 ? this.p1.hp : 2;
+  const oppHpBefore = this.p2 ? this.p2.hp : 2;
+  const usedUlt = this.wantUlt;
+  const usedSpec = this.wantSpec;
+
+  _exqConfirmRound();
+
+  if (sk && ExqSpecials[sk.id]) {
+    if (this.p2 && this.p2.hp <= 0) {
+      if (hpBefore === 1) BroadcastBanner.show(sk, "CLUTCH_KILL", this.p1.name);
+      else if (this.p1.hp === this.p1.maxHp) BroadcastBanner.show(sk, "FLAWLESS_KILL", this.p1.name);
+      else BroadcastBanner.show(sk, "FINAL_KILL", this.p1.name);
+    } else if (this.p2 && this.p2.hp < oppHpBefore) {
+      if (oppHpBefore === this.p2.maxHp && this.rnd <= 2) BroadcastBanner.show(sk, "FIRST_BLOOD", this.p1.name);
+      else if (hpBefore === 1) BroadcastBanner.show(sk, "DESPERATE_HIT", this.p1.name);
+      else BroadcastBanner.show(sk, "HEAVY_HIT", this.p1.name);
+    } else if (usedUlt) {
+      BroadcastBanner.show(sk, "ULT_CAST", this.p1.name);
+    } else if (usedSpec) {
+      BroadcastBanner.show(sk, "SPEC_CAST", this.p1.name);
+    } else if (moveName === "反弹" || moveName.includes("防")) {
+      BroadcastBanner.show(sk, "PARRY_BLOCK", this.p1.name);
+    }
+  }
+};
+</script>
+<script>
+ExqSpecials["sk_exq_blackhole"] = {
+  motto: "星河归墟 · 万象寂寥",
+  playSound() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [220, 164.81, 110].forEach((freq, i) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.18);
+      gain.gain.setValueAtTime(0.24, ctx.currentTime + i * 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.5);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + i * 0.18); osc.stop(ctx.currentTime + 1.5);
+    });
+  },
+  playEntranceFX() {
+    const sk = WEAPON_SKINS.find(s => s.id === "sk_exq_blackhole");
+    if (sk) VFX.triggerCastOrKill(sk, "终焉创世", 1, false);
+  },
+  tagMap: {
+    ENTER: "星河初现", FIRST_BLOOD: "微光初敛", HEAVY_HIT: "星沉月落", CLUTCH_KILL: "绝处逢生",
+    FLAWLESS_KILL: "尘埃落定", FINAL_KILL: "万象归墟", DESPERATE_HIT: "暗夜回响",
+    ULT_CAST: "天河倒悬", SPEC_CAST: "移星换斗", PARRY_BLOCK: "云散烟消", STREAK: "星垂平野", TAUNT: "静水深流"
+  },
+  broadcasts: {
+    ENTER: "星河归墟",
+    FIRST_BLOOD: "微光初敛",
+    HEAVY_HIT: "星沉月落",
+    CLUTCH_KILL: "向死而生",
+    FLAWLESS_KILL: "秋毫无犯",
+    FINAL_KILL: "万象归墟",
+    DESPERATE_HIT: "暗夜微澜",
+    ULT_CAST: "天河倒悬",
+    SPEC_CAST: "移星换斗",
+    PARRY_BLOCK: "云散烟消",
+    STREAK: "势如破竹",
+    TAUNT: "静水流深"
+  }
+};
+</script>
+<script>
+ExqSpecials["sk_exq_excalibur"] = {
+  motto: "云开见日 · 剑气如虹",
+  playSound() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [293.66, 369.99, 440.00, 587.33].forEach((freq, i) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.14);
+      gain.gain.setValueAtTime(0.2, ctx.currentTime + i * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.4);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + i * 0.14); osc.stop(ctx.currentTime + 1.4);
+    });
+  },
+  playEntranceFX() {
+    const sk = WEAPON_SKINS.find(s => s.id === "sk_exq_excalibur");
+    if (sk) VFX.triggerCastOrKill(sk, "圣剑", 1, false);
+  },
+  tagMap: {
+    ENTER: "晨光熹微", FIRST_BLOOD: "初试锋芒", HEAVY_HIT: "长虹贯日", CLUTCH_KILL: "力挽狂澜",
+    FLAWLESS_KILL: "明镜止水", FINAL_KILL: "云开见日", DESPERATE_HIT: "百折不挠",
+    ULT_CAST: "辉光万丈", SPEC_CAST: "清风徐来", PARRY_BLOCK: "不动如山", STREAK: "一往无前", TAUNT: "光风霁月"
+  },
+  broadcasts: {
+    ENTER: "晨光熹微",
+    FIRST_BLOOD: "初试锋芒",
+    HEAVY_HIT: "长虹贯日",
+    CLUTCH_KILL: "力挽狂澜",
+    FLAWLESS_KILL: "玉洁冰清",
+    FINAL_KILL: "云开见日",
+    DESPERATE_HIT: "松柏后凋",
+    ULT_CAST: "辉光万丈",
+    SPEC_CAST: "清风徐来",
+    PARRY_BLOCK: "不动如山",
+    STREAK: "气贯长虹",
+    TAUNT: "光风霁月"
+  }
+};
+</script>
+<script>
+ExqSpecials["sk_exq_shura_blade"] = {
+  motto: "落樱如雪 · 刹那芳华",
+  playSound() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [440, 659.25, 880].forEach((freq, idx) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.11);
+      gain.gain.setValueAtTime(0.22, ctx.currentTime + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.25);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.11); osc.stop(ctx.currentTime + 1.25);
+    });
+  },
+  playEntranceFX() {
+    const sk = WEAPON_SKINS.find(s => s.id === "sk_exq_shura_blade");
+    if (sk) VFX.triggerCastOrKill(sk, "刀", 1, false);
+  },
+  tagMap: {
+    ENTER: "落樱如雪", FIRST_BLOOD: "惊鸿一瞥", HEAVY_HIT: "月下独酌", CLUTCH_KILL: "柳暗花明",
+    FLAWLESS_KILL: "踏雪无痕", FINAL_KILL: "刹那芳华", DESPERATE_HIT: "寒江独钓",
+    ULT_CAST: "浮生若梦", SPEC_CAST: "心如止水", PARRY_BLOCK: "竹影扫阶", STREAK: "快意恩仇", TAUNT: "听风吟雪"
+  },
+  broadcasts: {
+    ENTER: "落樱如雪",
+    FIRST_BLOOD: "惊鸿一瞥",
+    HEAVY_HIT: "月下独酌",
+    CLUTCH_KILL: "柳暗花明",
+    FLAWLESS_KILL: "踏雪无痕",
+    FINAL_KILL: "刹那芳华",
+    DESPERATE_HIT: "寒江独钓",
+    ULT_CAST: "浮生若梦",
+    SPEC_CAST: "心如止水",
+    PARRY_BLOCK: "竹影扫阶",
+    STREAK: "快意恩仇",
+    TAUNT: "听风吟雪"
+  }
+};
+</script>
+<script>
+ExqSpecials["sk_exq_energy_tree"] = {
+  motto: "草木蔓发 · 春山可望",
+  playSound() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [523.25, 587.33, 659.25, 783.99, 1046.50].forEach((freq, idx) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.12);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime + idx * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.35);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.12); osc.stop(ctx.currentTime + 1.35);
+    });
+  },
+  playEntranceFX() {
+    const sk = WEAPON_SKINS.find(s => s.id === "sk_exq_energy_tree");
+    if (sk) VFX.triggerCastOrKill(sk, "能量", 1, false);
+  },
+  tagMap: {
+    ENTER: "万物生发", FIRST_BLOOD: "新芽破土", HEAVY_HIT: "林深见鹿", CLUTCH_KILL: "枯木逢春",
+    FLAWLESS_KILL: "春风化雨", FINAL_KILL: "山河锦绣", DESPERATE_HIT: "野火春风",
+    ULT_CAST: "扶摇直上", SPEC_CAST: "源泉混混", PARRY_BLOCK: "落英缤纷", STREAK: "生生不息", TAUNT: "静听花开"
+  },
+  broadcasts: {
+    ENTER: "万物生发",
+    FIRST_BLOOD: "新芽破土",
+    HEAVY_HIT: "林深见鹿",
+    CLUTCH_KILL: "枯木逢春",
+    FLAWLESS_KILL: "春风化雨",
+    FINAL_KILL: "山河锦绣",
+    DESPERATE_HIT: "野火春风",
+    ULT_CAST: "扶摇直上",
+    SPEC_CAST: "源泉混混",
+    PARRY_BLOCK: "落英缤纷",
+    STREAK: "生生不息",
+    TAUNT: "静听花开"
+  }
+};
+</script>
+<script>
+ExqSpecials["sk_exq_worlds_end"] = {
+  motto: "我见我想 · 抵达彼岸",
+  playSound() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [587.33, 880, 1174.66, 1318.51].forEach((freq, idx) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.14);
+      gain.gain.setValueAtTime(0.2, ctx.currentTime + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.5);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.14); osc.stop(ctx.currentTime + 1.5);
+    });
+  },
+  playEntranceFX() {
+    const sk = WEAPON_SKINS.find(s => s.id === "sk_exq_worlds_end");
+    if (sk) VFX.triggerCastOrKill(sk, "反弹", 1, false);
+  },
+  tagMap: {
+    ENTER: "初见彼岸", FIRST_BLOOD: "水月镜花", HEAVY_HIT: "海市蜃楼", CLUTCH_KILL: "峰回路转",
+    FLAWLESS_KILL: "波澜不惊", FINAL_KILL: "世界尽头", DESPERATE_HIT: "溯游从之",
+    ULT_CAST: "星海倒悬", SPEC_CAST: "镜里乾坤", PARRY_BLOCK: "以彼之道", STREAK: "行至水穷", TAUNT: "云深不知"
+  },
+  broadcasts: {
+    ENTER: "初见彼岸",
+    FIRST_BLOOD: "水月镜花",
+    HEAVY_HIT: "海市蜃楼",
+    CLUTCH_KILL: "峰回路转",
+    FLAWLESS_KILL: "波澜不惊",
+    FINAL_KILL: "世界尽头",
+    DESPERATE_HIT: "溯游从之",
+    ULT_CAST: "星海倒悬",
+    SPEC_CAST: "镜里乾坤",
+    PARRY_BLOCK: "以彼之道",
+    STREAK: "行至水穷",
+    TAUNT: "云深不知"
+  }
+};
+
+// 开战进场时自动播放穿戴珍品典藏的专属雅韵音效、出场动作与【四字诗意首秀播报】
+const _exqStartBattleTrigger = () => {
+  const eq = DeviceProfile.data?.equippedSkins || {};
+  for (const w of Object.keys(eq)) {
+    const sk = WEAPON_SKINS.find(s => s.id === eq[w]);
+    if (sk && sk.tier === "珍品典藏" && ExqSpecials[sk.id]) {
+      setTimeout(() => {
+        BroadcastBanner.playIntro(sk.id);
+        BroadcastBanner.show(sk, "ENTER", Game.p1 ? Game.p1.name : DeviceProfile.data.nickname);
+      }, 300);
+      break;
+    }
+  }
+};
+
+const _exqSoloConfirm = Game.confirmDraft.bind(Game);
+Game.confirmDraft = function() {
+  const isOnline = this.draftState && this.draftState.isOnline;
+  _exqSoloConfirm();
+  if (!isOnline) _exqStartBattleTrigger();
+};
+
+const _exqOnlineStart = Game.startOnlineBattleWithDrafts.bind(Game);
+Game.startOnlineBattleWithDrafts = function(mode, myChoice, oppChoice, isHost) {
+  _exqOnlineStart(mode, myChoice, oppChoice, isHost);
+  _exqStartBattleTrigger();
+};
+</script>
 
 </body>
 </html>
