@@ -9579,6 +9579,163 @@ window.addEventListener("DOMContentLoaded", () => {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   终极修复：补全 Game.renderDraft 定义（彻底消除 bind 报错）+ 启动双栏可视化选卡
+   ========================================================================== */
+(function fixRenderDraftAndEnableDualUI() {
+  // 1. 兜底定义 Game.renderDraft，防止原版未定义该方法导致 .bind() 报错中断脚本
+  if (typeof Game.renderDraft !== "function") {
+    Game.renderDraft = function() {
+      const ds = this.draftState;
+      const body = document.getElementById("draft-body");
+      if (!ds || !body) return;
+      const mkRow = (title, list, cur, cat) => `
+        <div style="margin-bottom:8px;">
+          <div style="font-size:12px;font-weight:900;color:#00f2fe;margin-bottom:4px;">${title}</div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+            ${list.map((it, idx) => {
+              const sel = cur && cur.name === it.name;
+              return `<div class="card-3d ${sel ? "selected" : ""}" style="--c-col:${sel ? "#ffd700" : "#334155"};min-height:70px;padding:8px;cursor:pointer;"
+                onclick="Game.draftState.chosen['${cat}']=Game.draftState.pool${cat.toUpperCase()}[${idx}];Game.renderDraft()">
+                <div class="card-head" style="font-size:13px;"><span>${it.name}</span>${sel ? `<span class="badge-rt" style="--b-col:#ffd700">✔ 已选</span>` : ""}</div>
+                <div class="card-desc" style="font-size:11px;margin:3px 0 0;">${it.desc || ""}</div>
+              </div>`;
+            }).join("")}
+          </div>
+        </div>`;
+      body.innerHTML = mkRow("1. 核心命格", ds.poolD || [], ds.chosen?.d, "d")
+                     + mkRow("2. 特殊天赋", ds.poolS || [], ds.chosen?.s, "s")
+                     + mkRow("3. 终结奥义", ds.poolU || [], ds.chosen?.u, "u");
+    };
+  }
+
+  // 2. 奇偶互斥分池 + 硬件真随机抽取 3 项
+  function drawExclusive3(fullPool, isClient) {
+    const sub = fullPool.filter((_, idx) => (idx % 2 === (isClient ? 1 : 0)));
+    const arr = sub.length >= 3 ? sub : fullPool.slice();
+    const buf = new Uint32Array(arr.length);
+    window.crypto.getRandomValues(buf);
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = buf[i] % (i + 1);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr.slice(0, 3);
+  }
+
+  // 3. 安全重写联机双栏可视化选卡渲染器（上：我方选择；下：对手实时公开视角）
+  const _safeBaseRenderDraft = Game.renderDraft.bind(Game);
+  Game.renderDraft = function() {
+    const ds = this.draftState;
+    if (!ds || !ds.isOnline || !ds.myPool || !ds.oppPool) {
+      return _safeBaseRenderDraft();
+    }
+    const body = document.getElementById("draft-body");
+    if (!body) return;
+
+    const renderRow = (title, list, selectedObj, cat, interactive) => `
+      <div style="margin-bottom:8px;">
+        <div style="font-size:12px;font-weight:900;color:${interactive ? "#00f2fe" : "#ff85a2"};margin-bottom:4px;">${title}</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+          ${list.map((item, i) => {
+            const isSel = selectedObj && selectedObj.name === item.name;
+            const bCol = isSel ? (interactive ? "#ffd700" : "#ff4757") : "#334155";
+            return `<div class="card-3d ${isSel ? "selected" : ""}"
+              style="--c-col:${bCol};min-height:74px;padding:8px;cursor:${interactive ? "pointer" : "default"};opacity:${interactive ? 1 : 0.92};"
+              ${interactive ? `onclick="DualDraftPick('${cat}', ${i})"` : ""}>
+              <div class="card-head" style="font-size:13px;">
+                <span style="color:${isSel ? bCol : "#f1f5f9"};">${item.name}</span>
+                ${isSel ? `<span class="badge-rt" style="--b-col:${bCol};">${interactive ? "✔ 我方已选" : "👁 对手选中"}</span>` : ""}
+              </div>
+              <div class="card-desc" style="font-size:11px;margin:3px 0 0;">${item.desc || ""}</div>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div class="glass-panel" style="padding:12px;border:1.5px solid #00f2fe;">
+          <h3 style="color:#00f2fe;margin-bottom:8px;">🔵 我方命格与双天赋（点击实时切换，对方同步可见）</h3>
+          ${renderRow("1. 核心命格", ds.myPool.d, ds.chosen.d, "d", true)}
+          ${renderRow("2. 特殊天赋", ds.myPool.s, ds.chosen.s, "s", true)}
+          ${renderRow("3. 终结奥义", ds.myPool.u, ds.chosen.u, "u", true)}
+        </div>
+
+        <div class="glass-panel" style="padding:12px;border:1.5px solid #ff7675;background:rgba(20,10,18,0.85);">
+          <h3 style="color:#ff7675;margin-bottom:8px;">
+            🔴 对手实时公开卡池与选择进度 ${ds.oppLocked ? "（✔ 对手已锁定确认！）" : "（⏳ 对手正在挑选...）"}
+          </h3>
+          ${renderRow("对手命格池", ds.oppPool.d, ds.oppChosen?.d, "d", false)}
+          ${renderRow("对手特殊天赋池", ds.oppPool.s, ds.oppChosen?.s, "s", false)}
+          ${renderRow("对手终结奥义池", ds.oppPool.u, ds.oppChosen?.u, "u", false)}
+        </div>
+      </div>`;
+  };
+
+  window.DualDraftPick = function(cat, idx) {
+    const ds = Game.draftState;
+    if (!ds || !ds.myPool) return;
+    ds.chosen[cat] = ds.myPool[cat][idx];
+    if (ds.isOnline && OnlinePVP) {
+      OnlinePVP.send({ type: "DRAFT_LIVE_PICK", chosen: ds.chosen, locked: false });
+    }
+    Game.renderDraft();
+  };
+
+  // 4. 挂钩 startDraft 与联机消息，确保双方进入征召时立刻生成互斥双池并同屏可视化渲染
+  const _safeStartDraft = Game.startDraft.bind(Game);
+  Game.startDraft = function(mode, isOnline = false) {
+    _safeStartDraft(mode, isOnline);
+    if (!isOnline || !this.draftState) return;
+
+    const hostPool = {
+      d: drawExclusive3(DESTINIES, false),
+      s: drawExclusive3(SPEC_POOL, false),
+      u: drawExclusive3(ULT_POOL, false)
+    };
+    const clientPool = {
+      d: drawExclusive3(DESTINIES, true),
+      s: drawExclusive3(SPEC_POOL, true),
+      u: drawExclusive3(ULT_POOL, true)
+    };
+
+    const isClient = OnlinePVP && OnlinePVP.role === "client" && !OnlinePVP.isHost;
+    const myP = isClient ? clientPool : hostPool;
+    const oppP = isClient ? hostPool : clientPool;
+
+    this.draftState.myPool = myP;
+    this.draftState.oppPool = oppP;
+    this.draftState.chosen = { d: myP.d[0], s: myP.s[0], u: myP.u[0] };
+    this.draftState.oppChosen = { d: oppP.d[0], s: oppP.s[0], u: oppP.u[0] };
+    this.draftState.oppLocked = false;
+
+    if (OnlinePVP && OnlinePVP.isHost) {
+      setTimeout(() => OnlinePVP.send({ type: "DUAL_POOLS_PUB", hostPool, clientPool }), 300);
+    }
+    this.renderDraft();
+  };
+
+  const _safeOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+  OnlinePVP.onMsg = function(msg) {
+    if (msg && msg.type === "DUAL_POOLS_PUB" && !this.isHost && Game.draftState) {
+      Game.draftState.myPool = msg.clientPool;
+      Game.draftState.oppPool = msg.hostPool;
+      Game.draftState.chosen = { d: msg.clientPool.d[0], s: msg.clientPool.s[0], u: msg.clientPool.u[0] };
+      Game.draftState.oppChosen = { d: msg.hostPool.d[0], s: msg.hostPool.s[0], u: msg.hostPool.u[0] };
+      Game.renderDraft();
+      return;
+    }
+    if (msg && msg.type === "DRAFT_LIVE_PICK" && Game.draftState) {
+      Game.draftState.oppChosen = msg.chosen;
+      if (msg.locked) Game.draftState.oppLocked = true;
+      Game.renderDraft();
+      return;
+    }
+    _safeOnMsg(msg);
+  };
+})();
+</script>
 
 </body>
 </html>
