@@ -10945,6 +10945,656 @@ OnlinePVP.onMsg = function(msg) {
   };
 })();
 </script>
+<style>
+/* 战前全屏账号登录与小号选择殿堂样式 */
+#account-login-gate {
+  position: fixed; inset: 0; z-index: 15000;
+  background: radial-gradient(circle at 50% 35%, rgba(20, 32, 62, 0.98), rgba(4, 7, 15, 0.99));
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 20px; backdrop-filter: blur(18px); overflow-y: auto;
+}
+.acc-card {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 12px 16px; border-radius: 12px; margin-bottom: 10px;
+  background: rgba(15, 23, 42, 0.9); border: 1.5px solid rgba(255, 215, 0, 0.35);
+  transition: transform 0.15s, border-color 0.15s; flex-wrap: wrap;
+}
+.acc-card:hover { transform: translateY(-2px); border-color: #00f2fe; }
+</style>
+
+<script>
+/* ==========================================================================
+   1. 永久账号体系（禁止清除存档）& 战前账号登录/创建小号殿堂
+   ========================================================================== */
+const AccountGate = {
+  REG_KEY: "GE_V10_MULTI_ACCOUNTS_V1",
+  ACTIVE_KEY: "GE_V10_CURRENT_UID",
+  MAX_ALTS: 5,
+
+  // 生成唯一永久账号 UID（基于设备指纹 + 槽位序号）
+  makeUID(slotIdx) {
+    const baseFp = (DeviceProfile.fingerprint || "GE-USER").replace(/[^A-Z0-9-]/gi, "").slice(0, 10);
+    return slotIdx === 0 ? `${baseFp}-MAIN` : `${baseFp}-ALT${slotIdx}`;
+  },
+
+  loadRegistry() {
+    let reg = {};
+    try { reg = JSON.parse(localStorage.getItem(this.REG_KEY) || "{}"); } catch (e) {}
+    // 首次升级时，把当前已有的本地存档自动收录为主号（slot 0），确保老存档100%无损继承
+    const mainUid = this.makeUID(0);
+    if (!reg[mainUid]) {
+      const baseData = JSON.parse(JSON.stringify(DeviceProfile.data || {}));
+      baseData.accountUid = mainUid;
+      baseData.accountSlot = 0;
+      if (!baseData.nickname) baseData.nickname = "诸神行者";
+      reg[mainUid] = baseData;
+      this.saveRegistry(reg);
+    }
+    return reg;
+  },
+
+  saveRegistry(reg) {
+    try { localStorage.setItem(this.REG_KEY, JSON.stringify(reg)); } catch (e) {}
+  },
+
+  // 劫持 DeviceProfile.save：每次保存自动同步到当前登录的账号独立档案中
+  hookProfileSave() {
+    const _origSave = DeviceProfile.save.bind(DeviceProfile);
+    DeviceProfile.save = function() {
+      _origSave();
+      const uid = DeviceProfile.data?.accountUid || localStorage.getItem(AccountGate.ACTIVE_KEY);
+      if (uid) {
+        const reg = AccountGate.loadRegistry();
+        reg[uid] = JSON.parse(JSON.stringify(DeviceProfile.data));
+        AccountGate.saveRegistry(reg);
+      }
+    };
+  },
+
+  // 登录指定 UID 账号并进入演武大厅
+  loginAccount(uid) {
+    const reg = this.loadRegistry();
+    const targetData = reg[uid];
+    if (!targetData) return;
+
+    localStorage.setItem(this.ACTIVE_KEY, uid);
+    // 将选中账号数据完整装载进当前运行环境
+    Object.keys(DeviceProfile.data).forEach(k => delete DeviceProfile.data[k]);
+    Object.assign(DeviceProfile.data, JSON.parse(JSON.stringify(targetData)));
+    DeviceProfile.subSlot = targetData.accountSlot || 0;
+    DeviceProfile.save();
+
+    if (typeof CreditSystem !== "undefined") CreditSystem.ensureData();
+    if (typeof RankPointSystem !== "undefined") RankPointSystem.ensureData();
+    if (typeof PeakEnergySystem !== "undefined") PeakEnergySystem.ensureData();
+
+    const gate = document.getElementById("account-login-gate");
+    if (gate) gate.remove();
+
+    Game.syncTopBar();
+    if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+    if (typeof CreditSystem !== "undefined") CreditSystem.renderHomeWidget();
+    if (typeof FriendSystem !== "undefined") FriendSystem.startPresenceLoop();
+    Game.toast(`👑 欢迎归来，【${DeviceProfile.data.nickname}】！`);
+  },
+
+  // 创建全新独立小号（初始 100 信誉分、3星经验、初始金币，与大号完全隔离且不可删除）
+  createAltAccount() {
+    const reg = this.loadRegistry();
+    const count = Object.keys(reg).length;
+    if (count >= this.MAX_ALTS) {
+      return alert(`每台设备最多拥有 ${this.MAX_ALTS} 个永久账号（1个大号 + ${this.MAX_ALTS - 1} 个小号）！`);
+    }
+    const rawName = (document.getElementById("new-alt-nick")?.value || "").trim();
+    const nick = rawName ? rawName.slice(0, 12) : `演武小号#${count}`;
+    const newUid = this.makeUID(count);
+
+    reg[newUid] = {
+      accountUid: newUid,
+      accountSlot: count,
+      nickname: nick,
+      equippedTitle: "初入演武场",
+      unlockedTitles: ["初入演武场"],
+      gold: 500,
+      diamonds: 50,
+      rankStars: 0,
+      rankPoints: 0,
+      peakPoints: 0,
+      peakEnergy: 0,
+      creditScore: 100,
+      creditExp: 0,
+      ownedSkins: [],
+      equippedSkins: {},
+      weaponProf: {},
+      weaponRatings: {},
+      friends: [],
+      bag: { rank_bonus_card: 0, rank_protect_card: 0 }
+    };
+    this.saveRegistry(reg);
+    this.openLoginScreen();
+  },
+
+  // 彻底隐藏/禁用全游戏一切“清除存档 / 重置存档”按钮，防止恶意清档刷信誉分
+  purgeClearSaveButtons() {
+    document.querySelectorAll("button").forEach(btn => {
+      const txt = (btn.textContent || "").trim();
+      if (txt.includes("清除存档") || txt.includes("清空存档") || txt.includes("重置存档") || txt.includes("删除存档")) {
+        btn.style.display = "none";
+        btn.disabled = true;
+      }
+    });
+  },
+
+  // 渲染战前全屏登录殿堂
+  openLoginScreen() {
+    if (typeof MatchGuard !== "undefined" && MatchGuard.locked) {
+      return Game.toast("⛔ 对局进行中，无法切换账号！");
+    }
+    this.purgeClearSaveButtons();
+    const reg = this.loadRegistry();
+    const list = Object.values(reg).sort((a, b) => (a.accountSlot || 0) - (b.accountSlot || 0));
+
+    let gate = document.getElementById("account-login-gate");
+    if (!gate) {
+      gate = document.createElement("div");
+      gate.id = "account-login-gate";
+      document.body.appendChild(gate);
+    }
+
+    gate.innerHTML = `
+      <div style="width:min(640px, 95vw);padding:22px;border-radius:18px;background:rgba(10,15,28,0.94);border:1.5px solid #ffd700;box-shadow:0 16px 48px rgba(0,0,0,0.85);">
+        <div style="text-align:center;margin-bottom:16px;">
+          <div style="font-size:12px;letter-spacing:3px;color:#00f2fe;font-weight:800;">GODS EPOCH X · 诸神纪元第十代</div>
+          <h2 style="font-size:24px;color:#ffd700;margin:4px 0;">🔐 诸神行者 · 永久账号登录殿堂</h2>
+          <div style="font-size:12px;color:#94a3b8;">每个账号均绑定独立信誉分、排位段位与资产（永久留存 · 不可清除存档）</div>
+        </div>
+
+        <div style="max-height:46vh;overflow-y:auto;padding-right:4px;margin-bottom:14px;">
+          ${list.map(acc => {
+            const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(acc.rankStars || 0) : { fullTitle: "萤火 I · 0★" };
+            const cr = acc.creditScore !== undefined ? acc.creditScore : 100;
+            const crCol = cr >= 96 ? "#2ecc71" : (cr > 60 ? "#ffd700" : "#ff4757");
+            const tag = (acc.accountSlot || 0) === 0 ? "👑 主账号" : `⚔️ 小号 #${acc.accountSlot}`;
+            return `
+              <div class="acc-card">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:rgba(255,215,0,0.15);color:#ffd700;border:1px solid #ffd700;">${tag}</span>
+                    <b style="font-size:16px;color:#ffffff;">${acc.nickname}</b>
+                    <span style="font-size:11px;color:#64748b;font-family:monospace;">UID: ${acc.accountUid}</span>
+                  </div>
+                  <div style="font-size:12px;color:#cbd5e1;margin-top:5px;">
+                    段位：<b style="color:#00f2fe;">${rk.fullTitle}</b> &nbsp;|&nbsp;
+                    信誉分：<b style="color:${crCol};">${cr} 分</b> &nbsp;|&nbsp;
+                    💰 ${acc.gold || 0} &nbsp;💎 ${acc.diamonds || 0}
+                  </div>
+                </div>
+                <button class="btn btn-gold" onclick="AccountGate.loginAccount('${acc.accountUid}')">登录进入 >></button>
+              </div>`;
+          }).join("")}
+        </div>
+
+        ${list.length < this.MAX_ALTS ? `
+          <div style="padding-top:12px;border-top:1px solid rgba(255,255,255,0.12);display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;">
+            <input id="new-alt-nick" type="text" maxlength="12" placeholder="输入新小号角色名（最多12字）"
+              style="flex:1;min-width:190px;padding:8px 12px;border-radius:8px;background:#090d16;color:#ffffff;border:1px solid #00f2fe;">
+            <button class="btn btn-cyan" onclick="AccountGate.createAltAccount()">➕ 创建独立小号 (${list.length}/${this.MAX_ALTS})</button>
+          </div>
+        ` : `<div style="text-align:center;font-size:12px;color:#94a3b8;">本设备已达最大账号上限（${this.MAX_ALTS}个）</div>`}
+      </div>`;
+  }
+};
+
+// 初始化拦截：挂钩存档保存、屏蔽清除存档按钮，并在启动时弹出账号登录殿堂（若处于防刷新强制拉回中则跳过）
+AccountGate.hookProfileSave();
+window.addEventListener("DOMContentLoaded", () => {
+  AccountGate.purgeClearSaveButtons();
+  // 在顶部导航栏添加【🔄 切换账号】按钮
+  const navTabs = document.querySelector("#global-navbar .nav-tabs");
+  if (navTabs && !document.getElementById("nav-btn-switch-acc")) {
+    const btn = document.createElement("button");
+    btn.id = "nav-btn-switch-acc";
+    btn.className = "nav-btn";
+    btn.textContent = "🔄 切换账号";
+    btn.onclick = () => AccountGate.openLoginScreen();
+    navTabs.appendChild(btn);
+  }
+
+  setTimeout(() => {
+    const hasActiveSnap = Boolean(localStorage.getItem("GE_V10_ACTIVE_MATCH_SNAP"));
+    if (!hasActiveSnap) {
+      AccountGate.openLoginScreen();
+    }
+    AccountGate.purgeClearSaveButtons();
+  }, 180);
+});
+
+// 每次打开设置或任意弹窗时再次确保没有清除存档按钮
+const _accNavTo = Game.navTo.bind(Game);
+Game.navTo = function(id) {
+  _accNavTo(id);
+  AccountGate.purgeClearSaveButtons();
+};
+</script>
+<script>
+/* ==========================================================================
+   2-A. 纯享版好友核心引擎（在线状态感知、UID添加与快捷排位/巅峰邀战发送，无聊天）
+   ========================================================================== */
+const FriendSystem = {
+  presenceClient: null,
+  onlineMap: {},
+  heartbeatTimer: null,
+
+  getMyUID() {
+    return DeviceProfile.data?.accountUid || AccountGate.makeUID(DeviceProfile.subSlot || 0);
+  },
+
+  getFriends() {
+    if (!Array.isArray(DeviceProfile.data.friends)) DeviceProfile.data.friends = [];
+    return DeviceProfile.data.friends;
+  },
+
+  startPresenceLoop() {
+    const myUid = this.getMyUID();
+    if (!myUid || typeof mqtt === "undefined") return;
+
+    if (!this.presenceClient) {
+      this.presenceClient = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+        clientId: "ge_friend_" + myUid + "_" + Math.random().toString(16).slice(2, 6),
+        clean: true
+      });
+
+      this.presenceClient.on("connect", () => {
+        this.presenceClient.subscribe("gods_epoch_v10/presence");
+        this.presenceClient.subscribe(`gods_epoch_v10/invite/${myUid}`, { qos: 1 });
+        this.broadcastMyStatus();
+      });
+
+      this.presenceClient.on("message", (topic, payload) => {
+        try {
+          const msg = JSON.parse(payload.toString());
+          if (topic === "gods_epoch_v10/presence" && msg.uid) {
+            this.onlineMap[msg.uid] = {
+              nick: msg.nick,
+              rankStars: msg.rankStars || 0,
+              creditScore: msg.creditScore ?? 100,
+              ts: Date.now()
+            };
+          } else if (topic === `gods_epoch_v10/invite/${myUid}` && msg.type === "QUICK_RANKED_INVITE") {
+            if (typeof this.onReceiveInvite === "function") this.onReceiveInvite(msg);
+          }
+        } catch (e) {}
+      });
+    }
+
+    clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = setInterval(() => this.broadcastMyStatus(), 6000);
+  },
+
+  broadcastMyStatus() {
+    if (!this.presenceClient || !this.presenceClient.connected) return;
+    const myUid = this.getMyUID();
+    this.presenceClient.publish("gods_epoch_v10/presence", JSON.stringify({
+      uid: myUid,
+      nick: DeviceProfile.data.nickname,
+      rankStars: DeviceProfile.data.rankStars || 0,
+      creditScore: typeof CreditSystem !== "undefined" ? CreditSystem.getScore() : 100
+    }));
+  },
+
+  isFriendOnline(uid) {
+    const info = this.onlineMap[uid];
+    return Boolean(info && (Date.now() - info.ts < 18000));
+  },
+
+  addFriendByInput() {
+    const input = document.getElementById("friend-add-uid-input");
+    const targetUid = (input?.value || "").trim();
+    const myUid = this.getMyUID();
+    if (!targetUid) return Game.toast("请输入好友的专属 UID！");
+    if (targetUid === myUid) return Game.toast("不能添加自己为好友！");
+
+    const list = this.getFriends();
+    if (list.find(f => f.uid === targetUid)) return Game.toast("该玩家已在你的好友列表中！");
+
+    const known = this.onlineMap[targetUid];
+    list.push({ uid: targetUid, remark: known ? known.nick : targetUid });
+    DeviceProfile.save();
+    Game.toast(`✔ 已成功添加好友【${known ? known.nick : targetUid}】！`);
+    if (typeof this.openModal === "function") this.openModal();
+  },
+
+  removeFriend(uid) {
+    DeviceProfile.data.friends = this.getFriends().filter(f => f.uid !== uid);
+    DeviceProfile.save();
+    if (typeof this.openModal === "function") this.openModal();
+  },
+
+  quickInviteFriend(targetUid, mode = "RANKED") {
+    if (typeof MatchGuard !== "undefined" && MatchGuard.locked) {
+      return Game.toast("⛔ 当前正在对局中，无法发起邀战！");
+    }
+    const score = typeof CreditSystem !== "undefined" ? CreditSystem.getScore() : 100;
+    if (score <= 25) return Game.toast(`⛔ 信誉分过低（${score}分），禁止多人联机！`);
+    if (score <= 60 && (mode === "RANKED" || mode === "PEAK")) return Game.toast(`⛔ 信誉分不足（${score}分 ≤ 60），禁止排位与巅峰！`);
+    if (mode === "PEAK") {
+      if (score <= 95) return Game.toast(`⚠️ 信誉分不足（${score}分 ≤ 95），禁止巅峰对决！`);
+      if ((DeviceProfile.data.rankStars || 0) < RankConfig.getBaseTotalStars()) {
+        return Game.toast("⛔ 需晋升至【曜阳】段位（93★）方可发起巅峰对决邀战！");
+      }
+    }
+
+    Game.closeModals();
+    if (typeof Game.openOnlineModal === "function") Game.openOnlineModal();
+    const sel = document.getElementById("online-mode-sel");
+    if (sel) sel.value = mode;
+    OnlinePVP.createRoom();
+
+    const waitCode = setInterval(() => {
+      if (OnlinePVP.code && OnlinePVP.code.length === 4) {
+        clearInterval(waitCode);
+        if (this.presenceClient && this.presenceClient.connected) {
+          this.presenceClient.publish(`gods_epoch_v10/invite/${targetUid}`, JSON.stringify({
+            type: "QUICK_RANKED_INVITE",
+            fromUid: this.getMyUID(),
+            fromNick: DeviceProfile.data.nickname,
+            fromStars: DeviceProfile.data.rankStars || 0,
+            mode,
+            roomCode: OnlinePVP.code
+          }), { qos: 1 });
+          Game.toast(`⚡ 已向好友发出【${mode === "PEAK" ? "巅峰对决" : "竞技排位赛"}】快捷邀战！`);
+        }
+      }
+    }, 200);
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   2-B. 纯享版好友 UI 界面与快捷接战弹窗（零聊天纯竞技）
+   ========================================================================== */
+FriendSystem.onReceiveInvite = function(msg) {
+  if (typeof MatchGuard !== "undefined" && MatchGuard.locked) return;
+  if (document.getElementById("account-login-gate")) return;
+
+  const modeName = msg.mode === "PEAK" ? "👑 巅峰对决" : "🏆 竞技排位赛";
+  const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(msg.fromStars || 0).fullTitle : "";
+  const box = document.getElementById("modal-uni-box");
+  box.innerHTML = `
+    <div style="text-align:center;padding:8px;">
+      <div style="font-size:12px;color:#00f2fe;font-weight:900;letter-spacing:2px;">⚡ 好友快捷竞技邀战 ⚡</div>
+      <h2 style="color:#ffd700;margin:8px 0;">【${msg.fromNick}】邀请你进行 ${modeName}</h2>
+      <div style="font-size:13px;color:#cbd5e1;margin-bottom:16px;">邀请方段位：<b style="color:#00f2fe;">${rk}</b> &nbsp;|&nbsp; 房间号：<b>${msg.roomCode}</b></div>
+      <div style="display:flex;gap:12px;justify-content:center;">
+        <button class="btn btn-gold" onclick="Game.closeModals();OnlinePVP.joinRoom('${msg.roomCode}')">⚔️ 立即应战（秒进房间）</button>
+        <button class="btn" onclick="Game.closeModals()">暂不应战</button>
+      </div>
+    </div>`;
+  document.getElementById("modal-universal").classList.add("open");
+  try { AudioFX.play("win"); } catch (e) {}
+};
+
+FriendSystem.openModal = function() {
+  if (typeof MatchGuard !== "undefined" && MatchGuard.locked) {
+    return Game.toast("⛔ 对局进行中，无法打开好友列表！");
+  }
+  this.startPresenceLoop();
+  const myUid = this.getMyUID();
+  const list = this.getFriends();
+  const box = document.getElementById("modal-uni-box");
+
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,215,0,0.3);padding-bottom:8px;">
+      <div>
+        <h2 style="color:#ffd700;">👥 诸神好友 · 快捷排位邀战（纯竞技无聊天版）</h2>
+        <div style="font-size:12px;color:#cbd5e1;margin-top:2px;">
+          我的专属 UID：<b style="color:#00f2fe;font-family:monospace;user-select:all;">${myUid}</b>
+          <button class="tab-btn" style="margin-left:6px;" onclick="navigator.clipboard?.writeText('${myUid}');Game.toast('✔ 已复制你的专属 UID！')">📋 复制UID</button>
+        </div>
+      </div>
+      <button class="btn" onclick="Game.closeModals()">✕ 关闭</button>
+    </div>
+
+    <div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;">
+      <input id="friend-add-uid-input" type="text" placeholder="粘贴好友的专属 UID 添加好友..."
+        style="flex:1;min-width:210px;padding:8px 12px;border-radius:8px;background:#090d16;color:#ffffff;border:1px solid #00f2fe;">
+      <button class="btn btn-cyan" onclick="FriendSystem.addFriendByInput()">➕ 添加好友</button>
+    </div>
+
+    <div style="max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+      ${list.length ? list.map(f => {
+        const online = this.isFriendOnline(f.uid);
+        const info = this.onlineMap[f.uid];
+        const displayName = info ? info.nick : f.remark;
+        const rkTxt = info && typeof RankConfig !== "undefined" ? RankConfig.parseRank(info.rankStars).fullTitle : "未知段位";
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-radius:10px;background:rgba(15,23,42,0.88);border:1px solid ${online ? "#2ecc71" : "#334155"};flex-wrap:wrap;gap:8px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span style="width:9px;height:9px;border-radius:50%;background:${online ? "#2ecc71" : "#64748b"};display:inline-block;"></span>
+                <b style="color:#ffffff;font-size:14px;">${displayName}</b>
+                <span style="font-size:11px;color:#64748b;font-family:monospace;">(${f.uid})</span>
+              </div>
+              <div style="font-size:11.5px;color:#94a3b8;margin-top:3px;">
+                状态：${online ? `<b style="color:#2ecc71;">在线</b> · ${rkTxt} · 信誉 ${info.creditScore}分` : "离线"}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-gold" onclick="FriendSystem.quickInviteFriend('${f.uid}', 'RANKED')">🏆 邀请排位</button>
+              <button class="btn btn-purple" onclick="FriendSystem.quickInviteFriend('${f.uid}', 'PEAK')">👑 邀请巅峰</button>
+              <button class="tab-btn" onclick="FriendSystem.removeFriend('${f.uid}')">删除</button>
+            </div>
+          </div>`;
+      }).join("") : `<div style="text-align:center;padding:24px;color:#94a3b8;">暂无好友，快把上方的专属 UID 发给好友互相添加吧！</div>`}
+    </div>`;
+  document.getElementById("modal-universal").classList.add("open");
+};
+
+window.addEventListener("DOMContentLoaded", () => {
+  const navTabs = document.querySelector("#global-navbar .nav-tabs");
+  if (navTabs && !document.getElementById("nav-btn-friends")) {
+    const btn = document.createElement("button");
+    btn.id = "nav-btn-friends";
+    btn.className = "nav-btn";
+    btn.style.cssText = "border-color:#00f2fe;color:#00f2fe;";
+    btn.textContent = "👥 好友邀战";
+    btn.onclick = () => FriendSystem.openModal();
+    const onlineBtn = navTabs.querySelector("[onclick*='openOnlineModal']");
+    if (onlineBtn && onlineBtn.nextSibling) {
+      navTabs.insertBefore(btn, onlineBtn.nextSibling);
+    } else {
+      navTabs.appendChild(btn);
+    }
+  }
+});
+</script>
+<script>
+/* ==========================================================================
+   3. 高频快照防刷新系统：每1.5秒实时存档 + 精准识别刷新扣5分信誉分 + 强制拉回比赛
+   ========================================================================== */
+const HighFreqAntiRefresh = {
+  KEY: "GE_V10_HF_MATCH_SNAP",
+  PENALTY_LOCK_KEY: "GE_V10_REFRESH_PENALTY_STAMP",
+  timer: null,
+  matchToken: "",
+
+  // 检测浏览器当前加载是否为真实的页面刷新（Navigation Timing API）
+  isPageReload() {
+    try {
+      const navEntries = performance.getEntriesByType("navigation");
+      if (navEntries && navEntries.length > 0) {
+        return navEntries[0].type === "reload";
+      }
+      if (performance.navigation) {
+        return performance.navigation.type === 1;
+      }
+    } catch (e) {}
+    return false;
+  },
+
+  startAutoSave() {
+    if (!this.matchToken) {
+      this.matchToken = "M_" + Date.now() + "_" + Math.random().toString(16).slice(2, 6);
+    }
+    clearInterval(this.timer);
+    this.saveNow();
+    // 每 1.5 秒高频实时存档当前对局状态
+    this.timer = setInterval(() => this.saveNow(), 1500);
+  },
+
+  stopAndClear() {
+    clearInterval(this.timer);
+    this.timer = null;
+    this.matchToken = "";
+    try {
+      localStorage.removeItem(this.KEY);
+      localStorage.removeItem("GE_V10_ACTIVE_MATCH_SNAP");
+    } catch (e) {}
+  },
+
+  saveNow() {
+    if (typeof MatchGuard === "undefined" || !MatchGuard.locked) return;
+    if (MatchGuard.isForceQuit || MatchGuard.isSurrender) return;
+
+    const isBattle = document.getElementById("screen-battle")?.classList.contains("active");
+    const isDraft = document.getElementById("screen-draft")?.classList.contains("active");
+    if (!isBattle && !isDraft) return;
+
+    const snap = {
+      token: this.matchToken || ("M_" + Date.now()),
+      ts: Date.now(),
+      uid: DeviceProfile.data?.accountUid || localStorage.getItem("GE_V10_CURRENT_UID") || "",
+      phase: isBattle ? "BATTLE" : "DRAFT",
+      isOnline: Boolean(typeof OnlinePVP !== "undefined" && OnlinePVP.active),
+      roomCode: OnlinePVP?.code || "",
+      role: OnlinePVP?.role || "host",
+      isHost: Boolean(OnlinePVP?.isHost),
+      subMode: Game.subMode || "STANDARD",
+      rnd: Game.rnd || 1,
+      p1: Game.p1 ? JSON.parse(JSON.stringify(Game.p1)) : null,
+      p2: Game.p2 ? JSON.parse(JSON.stringify(Game.p2)) : null,
+      logHtml: document.getElementById("battle-log")?.innerHTML || "",
+      draftState: Game.draftState ? {
+        isOnline: Game.draftState.isOnline,
+        mode: Game.draftState.mode,
+        chosen: Game.draftState.chosen
+      } : null
+    };
+    try { localStorage.setItem(this.KEY, JSON.stringify(snap)); } catch (e) {}
+  },
+
+  checkAndRestoreOnLoad() {
+    let raw = null;
+    try { raw = localStorage.getItem(this.KEY); } catch (e) {}
+    if (!raw) return;
+
+    let snap = null;
+    try { snap = JSON.parse(raw); } catch (e) {}
+
+    // 超过 10 分钟的陈旧残局直接安全清理，防止误伤
+    if (!snap || !snap.token || (Date.now() - snap.ts > 10 * 60 * 1000)) {
+      this.stopAndClear();
+      return;
+    }
+
+    // 先把快照对应的账号档案装载回来，确保扣分和拉回都落在当事账号上
+    if (snap.uid && typeof AccountGate !== "undefined") {
+      const reg = AccountGate.loadRegistry();
+      if (reg[snap.uid]) {
+        localStorage.setItem(AccountGate.ACTIVE_KEY, snap.uid);
+        Object.keys(DeviceProfile.data).forEach(k => delete DeviceProfile.data[k]);
+        Object.assign(DeviceProfile.data, JSON.parse(JSON.stringify(reg[snap.uid])));
+      }
+    }
+
+    // 防无限循环扣分安全锁：仅当确认为真实刷新动作（或未重复惩罚过该次异常），且距上次扣分超过 4 秒才扣 5 分
+    const isReload = this.isPageReload();
+    let lastStamp = null;
+    try { lastStamp = JSON.parse(localStorage.getItem(this.PENALTY_LOCK_KEY) || "null"); } catch (e) {}
+    const recentlyPenalized = Boolean(lastStamp && lastStamp.token === snap.token && (Date.now() - lastStamp.ts < 4500));
+
+    // 立即关闭战前账号登录门禁，防止弹窗遮挡强拉回战场
+    const gate = document.getElementById("account-login-gate");
+    if (gate) gate.remove();
+
+    MatchGuard.setLock(true);
+    this.matchToken = snap.token;
+
+    if (isReload && !recentlyPenalized && typeof CreditSystem !== "undefined") {
+      try {
+        localStorage.setItem(this.PENALTY_LOCK_KEY, JSON.stringify({ token: snap.token, ts: Date.now() }));
+      } catch (e) {}
+      CreditSystem.deductCredit(5, false);
+      Game.toast("⚠️ 检测到对局中刷新网页！已扣除 5 分信誉分并强制拉回原比赛！");
+    } else {
+      Game.toast("⚔️ 检测到未完结对局，正在为您恢复原战场进度...");
+    }
+
+    // 强制拉回原比赛现场
+    setTimeout(() => {
+      Game.closeModals();
+      if (snap.phase === "BATTLE" && snap.p1 && snap.p2) {
+        Game.subMode = snap.subMode;
+        Game.rnd = snap.rnd;
+        Game.p1 = snap.p1;
+        Game.p2 = snap.p2;
+        Game.turnLocked = false;
+        Game.navTo("screen-battle");
+        const logBox = document.getElementById("battle-log");
+        if (logBox && snap.logHtml) logBox.innerHTML = snap.logHtml;
+        Game.renderBattle();
+      } else {
+        Game.startDraft(snap.subMode || "STANDARD", snap.isOnline);
+      }
+
+      if (snap.isOnline && snap.roomCode && typeof OnlinePVP !== "undefined") {
+        OnlinePVP.code = snap.roomCode;
+        OnlinePVP.role = snap.role;
+        OnlinePVP.isHost = snap.isHost;
+        OnlinePVP.active = true;
+        OnlinePVP.topic = `gods_epoch_v10/room/${snap.roomCode}`;
+        OnlinePVP.connectBroker(() => {
+          OnlinePVP.client.subscribe(OnlinePVP.topic, { qos: 1 }, () => {
+            OnlinePVP.send({ type: "PLAYER_RECONNECTED", nick: DeviceProfile.data.nickname, penalty: isReload ? 5 : 0 });
+          });
+        });
+      }
+
+      this.startAutoSave();
+    }, 180);
+  }
+};
+
+// 绑定高频快照启动与销毁时机
+const _hfStartDraft = Game.startDraft.bind(Game);
+Game.startDraft = function(mode, isOnline = false) {
+  _hfStartDraft(mode, isOnline);
+  HighFreqAntiRefresh.startAutoSave();
+};
+
+const _hfStartSandbox = Game.startSandbox.bind(Game);
+Game.startSandbox = function() {
+  _hfStartSandbox();
+  HighFreqAntiRefresh.startAutoSave();
+};
+
+const _hfEndMatch = Game.endMatch.bind(Game);
+Game.endMatch = function(p1Won, lastMsg) {
+  HighFreqAntiRefresh.stopAndClear();
+  _hfEndMatch(p1Won, lastMsg);
+};
+
+const _hfForceQuit = CreditSystem.executeForceQuit.bind(CreditSystem);
+CreditSystem.executeForceQuit = function(penalty) {
+  HighFreqAntiRefresh.stopAndClear();
+  _hfForceQuit(penalty);
+};
+
+window.addEventListener("beforeunload", () => HighFreqAntiRefresh.saveNow());
+window.addEventListener("DOMContentLoaded", () => {
+  setTimeout(() => HighFreqAntiRefresh.checkAndRestoreOnLoad(), 120);
+});
+</script>
 
 </body>
 </html>
