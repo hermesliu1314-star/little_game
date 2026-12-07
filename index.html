@@ -15468,6 +15468,98 @@ const WeaponGridCleanPager = {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   一键净化遮罩 + 清除重复按钮 + 强力恢复明亮3列宽敞武器总览与100%可点详情按钮
+   ========================================================================== */
+(function rescueWeaponScreenAndUnblockClicks() {
+  // 1. 彻底关闭任何残留的透明黑屏遮罩（解决画面发暗、鼠标点不动的问题）
+  function clearStuckOverlays() {
+    document.querySelectorAll("#modal-universal, .modal-backdrop, .overlay").forEach(ov => {
+      if (!ov.classList.contains("open") || !(ov.textContent || "").trim()) {
+        ov.classList.remove("open", "active", "show");
+        ov.style.display = "none";
+        ov.style.pointerEvents = "none";
+      }
+    });
+  }
+
+  // 2. 清理卡片上重复叠加的旧按钮，重构为干净明亮的 3 列宽敞分页卡片
+  function rebuildCleanWeaponGrid() {
+    clearStuckOverlays();
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const isWeaponPage = activeScreen.id.includes("weapon") ||
+      (activeScreen.textContent || "").includes("武器信息与战力精通殿堂");
+    if (!isWeaponPage) return;
+
+    const cards = Array.from(activeScreen.querySelectorAll(".card-3d")).filter(c => !c.closest("#modal-universal"));
+    if (!cards.length) return;
+
+    const grid = cards[0].parentElement;
+    if (grid) {
+      grid.style.cssText = "display:grid !important;grid-template-columns:repeat(3, minmax(0, 1fr)) !important;gap:16px !important;width:100% !important;padding:10px 4px !important;";
+    }
+
+    const knownWeapons = ["寂灭星陨刃", "灭世·太古混沌龙神", "神罚·天罚诸神黄昏", "太初·始祖创世神话终焉之刃", "过载爆破", "终焉创世", "双枪", "小龙", "大龙", "噬魂", "陨星", "圣剑", "刀", "枪", "雷"];
+
+    cards.forEach(card => {
+      // 删除之前重复插入的所有旧详情按钮，防止重叠遮字
+      card.querySelectorAll(".btn-real-perf-detail, .btn-wep-detail").forEach(oldBtn => oldBtn.remove());
+
+      const txt = card.innerText || "";
+      const wName = card.dataset.geWeapon || knownWeapons.find(w => txt.includes(w)) || "刀";
+      card.dataset.geWeapon = wName;
+
+      // 恢复卡片明亮可交互状态
+      card.style.opacity = "1";
+      card.style.pointerEvents = "auto";
+      card.style.minHeight = "205px";
+      card.style.padding = "14px";
+      card.style.flexDirection = "column";
+      card.style.justifyContent = "space-between";
+
+      // 在卡片最底部干净地插入唯一 1 个金色【📊 真实评分详解 >>】按钮
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-real-perf-detail";
+      btn.style.cssText = "display:block;width:100%;margin-top:10px;padding:8px 10px;border-radius:8px;border:1.5px solid #ffd700;background:rgba(255,215,0,0.18);color:#ffd700;font-weight:900;font-size:13px;cursor:pointer;pointer-events:auto;opacity:1;position:relative;z-index:5;";
+      btn.textContent = "📊 真实评分详解 >>";
+      btn.onclick = function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof WeaponDetailView !== "undefined") WeaponDetailView.open(wName);
+      };
+      card.appendChild(btn);
+    });
+
+    if (typeof WeaponGridCleanPager !== "undefined") {
+      WeaponGridCleanPager.applyLayoutAndPagination();
+    }
+  }
+
+  // 接管关闭弹窗方法，确保每次关闭弹窗都彻底隐藏黑屏背景
+  if (typeof Game !== "undefined" && typeof Game.closeModals === "function") {
+    const _origClose = Game.closeModals.bind(Game);
+    Game.closeModals = function() {
+      _origClose();
+      clearStuckOverlays();
+    };
+  }
+
+  // 接管导航切换与翻页，单次刷新武器总览网格
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#global-navbar .nav-btn") || e.target.closest("#weapon-clean-pager button") || e.target.closest(".tab-btn")) {
+      setTimeout(rebuildCleanWeaponGrid, 40);
+    }
+  });
+
+  window.addEventListener("DOMContentLoaded", () => {
+    clearStuckOverlays();
+    setTimeout(rebuildCleanWeaponGrid, 120);
+  });
+})();
+</script>
 
 </body>
 </html>
