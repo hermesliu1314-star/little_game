@@ -17316,6 +17316,351 @@ window.addEventListener("DOMContentLoaded", () => {
   setInterval(() => SeasonQuestSystem.syncTopBadge(), 2500);
 });
 </script>
+<script>
+/* ==========================================================================
+   1. 八大纪元 · 32 赛季完整编年史配置库（S1 微光初绽 -> S32 新的序章）
+   ========================================================================== */
+const SEASON_CHRONICLES_32 = [
+  // 第一赛年：初生纪（主题：光与尘埃·万物伊始）
+  { s: 1,  era: "第一赛年：初生纪", eraTheme: "光与尘埃·万物伊始", name: "微光初绽", desc: "混沌之中，第一束光的苏醒。" },
+  { s: 2,  era: "第一赛年：初生纪", eraTheme: "光与尘埃·万物伊始", name: "尘埃落定", desc: "星云聚拢，世界轮廓的成型。" },
+  { s: 3,  era: "第一赛年：初生纪", eraTheme: "光与尘埃·万物伊始", name: "晨昏交界", desc: "明暗交替，昼夜法则的建立。" },
+  { s: 4,  era: "第一赛年：初生纪", eraTheme: "光与尘埃·万物伊始", name: "静默之海", desc: "深邃蔚蓝，孕育生命的摇篮。" },
+
+  // 第二赛年：律动纪（主题：风与潮汐·自然韵律）
+  { s: 5,  era: "第二赛年：律动纪", eraTheme: "风与潮汐·自然韵律", name: "季风过境", desc: "远方来信，吹动大陆的微风。" },
+  { s: 6,  era: "第二赛年：律动纪", eraTheme: "风与潮汐·自然韵律", name: "潮汐低语", desc: "月亮引力，海浪拍岸的节奏。" },
+  { s: 7,  era: "第二赛年：律动纪", eraTheme: "风与潮汐·自然韵律", name: "落叶知秋", desc: "时间流逝，色彩沉淀的温柔。" },
+  { s: 8,  era: "第二赛年：律动纪", eraTheme: "风与潮汐·自然韵律", name: "凛冬将至", desc: "万物蛰伏，冰雪覆盖的静谧。" },
+
+  // 第三赛年：秘境纪（主题：迷雾与灯塔·未知探索）
+  { s: 9,  era: "第三赛年：秘境纪", eraTheme: "迷雾与灯塔·未知探索", name: "迷雾森林", desc: "林深雾起，隐藏秘密的角落。" },
+  { s: 10, era: "第三赛年：秘境纪", eraTheme: "迷雾与灯塔·未知探索", name: "孤岛灯塔", desc: "惊涛骇浪，指引方向的微光。" },
+  { s: 11, era: "第三赛年：秘境纪", eraTheme: "迷雾与灯塔·未知探索", name: "地下回响", desc: "幽暗洞穴，古老地脉的脉动。" },
+  { s: 12, era: "第三赛年：秘境纪", eraTheme: "迷雾与灯塔·未知探索", name: "云端之城", desc: "拨开云雾，悬浮天际的奇观。" },
+
+  // 第四赛年：星穹纪（主题：星辰与轨道·宇宙浪漫）
+  { s: 13, era: "第四赛年：星穹纪", eraTheme: "星辰与轨道·宇宙浪漫", name: "流星划夜", desc: "转瞬即逝，许下心愿的夜空。" },
+  { s: 14, era: "第四赛年：星穹纪", eraTheme: "星辰与轨道·宇宙浪漫", name: "双星交汇", desc: "引力牵绊，两颗星辰的相遇。" },
+  { s: 15, era: "第四赛年：星穹纪", eraTheme: "星辰与轨道·宇宙浪漫", name: "银河倾泻", desc: "夏夜繁星，横跨天际的光带。" },
+  { s: 16, era: "第四赛年：星穹纪", eraTheme: "星辰与轨道·宇宙浪漫", name: "日蚀之刻", desc: "短暂黑暗，光环笼罩的震撼。" },
+
+  // 第五赛年：遗迹纪（主题：石碑与钟声·失落文明）
+  { s: 17, era: "第五赛年：遗迹纪", eraTheme: "石碑与钟声·失落文明", name: "断壁残垣", desc: "青苔蔓延，诉说往昔的废墟。" },
+  { s: 18, era: "第五赛年：遗迹纪", eraTheme: "石碑与钟声·失落文明", name: "沉睡巨像", desc: "风沙掩埋，静默守望的雕像。" },
+  { s: 19, era: "第五赛年：遗迹纪", eraTheme: "石碑与钟声·失落文明", name: "古老钟声", desc: "穿越大厅，唤醒记忆的共鸣。" },
+  { s: 20, era: "第五赛年：遗迹纪", eraTheme: "石碑与钟声·失落文明", name: "失落方舟", desc: "跨越海洋，承载希望的船骸。" },
+
+  // 第六赛年：幻梦纪（主题：镜像与潜意识·虚实之间）
+  { s: 21, era: "第六赛年：幻梦纪", eraTheme: "镜像与潜意识·虚实之间", name: "镜中倒影", desc: "真假难辨，另一个自我的凝视。" },
+  { s: 22, era: "第六赛年：幻梦纪", eraTheme: "镜像与潜意识·虚实之间", name: "梦境边缘", desc: "半梦半醒，漂浮失重的游离。" },
+  { s: 23, era: "第六赛年：幻梦纪", eraTheme: "镜像与潜意识·虚实之间", name: "记忆碎片", desc: "光影交错，拼凑过往的拼图。" },
+  { s: 24, era: "第六赛年：幻梦纪", eraTheme: "镜像与潜意识·虚实之间", name: "迷宫深处", desc: "无尽回廊，寻找出口的试炼。" },
+
+  // 第七赛年：余烬纪（主题：火焰与重塑·淬炼之美）
+  { s: 25, era: "第七赛年：余烬纪", eraTheme: "火焰与重塑·淬炼之美", name: "篝火微温", desc: "寒冷长夜，聚拢人心的暖意。" },
+  { s: 26, era: "第七赛年：余烬纪", eraTheme: "火焰与重塑·淬炼之美", name: "熔金岁月", desc: "烈火淬炼，褪去浮华的纯粹。" },
+  { s: 27, era: "第七赛年：余烬纪", eraTheme: "火焰与重塑·淬炼之美", name: "灰烬之花", desc: "焦土之上，顽强绽放的新生。" },
+  { s: 28, era: "第七赛年：余烬纪", eraTheme: "火焰与重塑·淬炼之美", name: "琥珀时光", desc: "瞬间凝固，封存永恒的记忆。" },
+
+  // 第八赛年：永恒纪（主题：时间与轮回·终章与序曲）
+  { s: 29, era: "第八赛年：永恒纪", eraTheme: "时间与轮回·终章与序曲", name: "沙漏倒转", desc: "时间逆流，重温初见的感动。" },
+  { s: 30, era: "第八赛年：永恒纪", eraTheme: "时间与轮回·终章与序曲", name: "溯流而上", desc: "逆风前行，回归源头的勇气。" },
+  { s: 31, era: "第八赛年：永恒纪", eraTheme: "时间与轮回·终章与序曲", name: "无尽之夏", desc: "定格美好，永不落幕的灿烂。" },
+  { s: 32, era: "第八赛年：永恒纪", eraTheme: "时间与轮回·终章与序曲", name: "新的序章", desc: "终点即起点，下一个八年的开启。" }
+];
+
+// 辅助查询函数：根据赛季序号 (1, 2, 3...) 获取完整赛季主题与统一称号格式 "Sn·该赛季称号"
+window.GetSeasonChronicle = function(seasonNum) {
+  const s = Math.max(1, Math.floor(Number(seasonNum || 1)));
+  const idx = (s - 1) % SEASON_CHRONICLES_32.length;
+  const item = SEASON_CHRONICLES_32[idx];
+  return {
+    seasonNum: s,
+    code: `S${s}`,
+    era: item.era,
+    eraTheme: item.eraTheme,
+    themeName: item.name,
+    desc: item.desc,
+    fullBanner: `S${s} · ${item.name}`,
+    exclusiveTitle: `S${s}·${item.name}` // 统一格式：Sn·该赛季称号
+  };
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 动态同步 32 赛季主题与统一称号【Sn·该赛季称号】到全游戏界面与任务奖励
+   ========================================================================== */
+(function bindSeasonChroniclesGlobally() {
+  // 1. 动态刷新赛季任务列表中的限定称号奖励为统一格式：Sn·该赛季称号
+  function refreshDynamicSeasonTitles() {
+    if (typeof SeasonQuestSystem === "undefined") return;
+    const curS = SeasonQuestSystem.getCurSeason();
+    const chron = window.GetSeasonChronicle(curS);
+
+    // 将赛季巅峰/高阶段位任务的称号奖励统一同步为 "Sn·该赛季称号"（如 S1·微光初绽）
+    SeasonQuestSystem.QUESTS.forEach(q => {
+      if (q.id === "sq_rank_yy" || q.id === "sq_peak_3500" || q.id === "sq_peak_6000") {
+        q.reward.title = chron.exclusiveTitle;
+      }
+    });
+  }
+
+  // 2. 升级顶部常驻赛季徽章：显示【🔥 S1 · 微光初绽】
+  if (typeof SeasonQuestSystem !== "undefined") {
+    const _baseSyncBadge = SeasonQuestSystem.syncTopBadge.bind(SeasonQuestSystem);
+    SeasonQuestSystem.syncTopBadge = function() {
+      refreshDynamicSeasonTitles();
+      _baseSyncBadge();
+      const curS = this.getCurSeason();
+      const chron = window.GetSeasonChronicle(curS);
+      const sBadge = document.getElementById("nav-season-pill");
+      if (sBadge) {
+        sBadge.innerHTML = `🔥 ${chron.fullBanner}`;
+        sBadge.title = `${chron.era}（${chron.eraTheme}）— ${chron.desc}`;
+      }
+    };
+
+    // 3. 升级赛季段位任务殿堂顶部栏：完整展示当前赛年纪元、主题与诗意描述
+    const _baseOpenQuests = SeasonQuestSystem.open.bind(SeasonQuestSystem);
+    SeasonQuestSystem.open = function() {
+      refreshDynamicSeasonTitles();
+      _baseOpenQuests();
+      const screen = document.getElementById("screen-season-quests");
+      if (!screen) return;
+      const curS = this.getCurSeason();
+      const chron = window.GetSeasonChronicle(curS);
+
+      const h2 = screen.querySelector("h2");
+      if (h2) {
+        h2.innerHTML = `🏆 ${chron.fullBanner} · 荣耀段位与巅峰征程任务`;
+      }
+      const subInfo = h2?.nextElementSibling;
+      if (subInfo && !subInfo.querySelector(".era-quote")) {
+        subInfo.insertAdjacentHTML("beforeend", `
+          <div class="era-quote" style="margin-top:4px;color:#00f2fe;font-size:12.5px;">
+            🌌 <b>${chron.era}</b>（主题：${chron.eraTheme}）— <i>“${chron.desc}”</i> &nbsp;|&nbsp; 本季限定称号：<b style="color:#ffd700;">【${chron.exclusiveTitle}】</b>
+          </div>`);
+      }
+    };
+  }
+
+  // 4. 升级演武大厅巅峰展示台下方的赛季提示条：同步展示当前赛季名称与意境
+  if (typeof BigEmblems !== "undefined" && typeof BigEmblems.renderHomeShowcase === "function") {
+    const _chronShowcase = BigEmblems.renderHomeShowcase.bind(BigEmblems);
+    BigEmblems.renderHomeShowcase = function() {
+      _chronShowcase();
+      const banner = document.getElementById("pk-season-banner");
+      if (banner) {
+        const curS = DeviceProfile.data?.peakSeasonNum || 1;
+        const chron = window.GetSeasonChronicle(curS);
+        const sInfo = (typeof PeakSeasonSystem !== "undefined") ? PeakSeasonSystem.getSeasonInfo() : { nextDateStr: "2027-01-01", daysLeft: 26 };
+        banner.innerHTML = `🏆 <b>${chron.fullBanner}</b>（${chron.era} · “${chron.desc}”）| 下次重置 ${sInfo.nextDateStr}（剩 ${sInfo.daysLeft} 天）`;
+      }
+    };
+  }
+
+  // 5. 升级跨赛季更迭结算弹窗：播报新旧赛季的完整主题名称（如 S1 · 微光初绽 -> S2 · 尘埃落定）
+  if (typeof PeakSeasonSystem !== "undefined" && typeof PeakSeasonSystem.checkAndApplyReset === "function") {
+    const _chronReset = PeakSeasonSystem.checkAndApplyReset.bind(PeakSeasonSystem);
+    PeakSeasonSystem.checkAndApplyReset = function(forceNext = false) {
+      const oldS = DeviceProfile.data?.peakSeasonNum || 1;
+      _chronReset(forceNext);
+      const newS = DeviceProfile.data?.peakSeasonNum || 1;
+      if (newS > oldS) {
+        const oldC = window.GetSeasonChronicle(oldS);
+        const newC = window.GetSeasonChronicle(newS);
+        const h2 = document.querySelector("#modal-uni-box h2");
+        if (h2) {
+          h2.innerHTML = `【${oldC.fullBanner}】圆满落幕 → 正式开启【${newC.fullBanner}】！`;
+        }
+        const descDiv = h2?.nextElementSibling?.nextElementSibling;
+        if (descDiv) {
+          descDiv.innerHTML = `<b style="color:#00f2fe;">${newC.era}</b>（${newC.eraTheme}）— “${newC.desc}”<br>本季限定称号已更新为 <b style="color:#ffd700;">【${newC.exclusiveTitle}】</b>，巅峰积分与任务已全部重置！`;
+        }
+        if (typeof SeasonQuestSystem !== "undefined") SeasonQuestSystem.syncTopBadge();
+      }
+    };
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    refreshDynamicSeasonTitles();
+    if (typeof SeasonQuestSystem !== "undefined") SeasonQuestSystem.syncTopBadge();
+  });
+})();
+</script>
+<script>
+/* ==========================================================================
+   Creator 第三页：【⚖️ 严重封禁】专席（拥有对主账号执行严重封禁与随时解封至高权限）
+   ========================================================================== */
+const CreatorSevereBan = {
+  // 对主账号执行严重封禁
+  banMainAccount() {
+    if (typeof AccountGate === "undefined") return;
+    const mainUid = AccountGate.makeUID(0);
+    const reg = AccountGate.loadRegistry();
+    const mainAcc = reg[mainUid];
+    if (!mainAcc) return alert("未找到本机主账号档案！");
+
+    const reason = prompt(
+      `⚖️ 警告：即将对主账号【${mainAcc.nickname}】（UID: ${mainUid}）执行【严重封禁】！\n请输入严重封禁裁决理由：`,
+      "触犯诸神纪元最高红线（严重违规 · Creator 最高裁决）"
+    );
+    if (reason === null) return;
+
+    mainAcc.isBanned = true;
+    mainAcc.isSevereBan = true;
+    mainAcc.banReason = reason.trim() || "触犯诸神纪元最高红线（严重违规）";
+    mainAcc.bannedAt = Date.now();
+    AccountGate.saveRegistry(reg);
+
+    // 若当前正登录着主账号，立即同步标记并强制退回登录殿堂
+    if (DeviceProfile.data?.accountUid === mainUid) {
+      DeviceProfile.data.isBanned = true;
+      DeviceProfile.data.isSevereBan = true;
+      DeviceProfile.data.banReason = mainAcc.banReason;
+      DeviceProfile.save();
+
+      const crOv = document.getElementById("ge-creator-overlay");
+      if (crOv) crOv.style.display = "none";
+      AccountGate.openLoginScreen();
+      return;
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🚨 已对主账号【${mainAcc.nickname}】执行严重封禁！`);
+    }
+    if (typeof CreatorConsole !== "undefined") CreatorConsole.open();
+  },
+
+  // 随时解除主账号的严重封禁
+  unbanMainAccount() {
+    if (typeof AccountGate === "undefined") return;
+    const mainUid = AccountGate.makeUID(0);
+    const reg = AccountGate.loadRegistry();
+    const mainAcc = reg[mainUid];
+    if (!mainAcc) return;
+
+    mainAcc.isBanned = false;
+    mainAcc.isSevereBan = false;
+    delete mainAcc.banReason;
+    delete mainAcc.bannedAt;
+    AccountGate.saveRegistry(reg);
+
+    if (DeviceProfile.data?.accountUid === mainUid) {
+      DeviceProfile.data.isBanned = false;
+      DeviceProfile.data.isSevereBan = false;
+      DeviceProfile.save();
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🔓 已随时解除主账号【${mainAcc.nickname}】的严重封禁，全权限已恢复！`);
+    }
+    if (typeof CreatorConsole !== "undefined") CreatorConsole.open();
+  },
+
+  // 渲染第三页【⚖️ 严重封禁】独立裁决界面
+  renderSevereBanTab() {
+    const mainUid = typeof AccountGate !== "undefined" ? AccountGate.makeUID(0) : "";
+    const reg = typeof AccountGate !== "undefined" ? AccountGate.loadRegistry() : {};
+    const mainAcc = reg[mainUid] || DeviceProfile.data || {};
+    const isSevere = Boolean(mainAcc.isBanned);
+    const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(mainAcc.rankStars || 0).fullTitle : "萤火 I · 0★";
+    const banTimeStr = mainAcc.bannedAt ? new Date(mainAcc.bannedAt).toLocaleString("zh-CN") : "—";
+
+    return `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div style="padding:14px 16px;border-radius:12px;background:rgba(255,0,127,0.1);border:1px solid rgba(255,71,87,0.5);font-size:12.5px;color:#fda4af;line-height:1.6;">
+          ⚖️ <b>至高裁决权限说明</b>：本页拥有对本机核心 <b>主账号（MAIN）</b> 实施【严重封禁】与【随时解封】的最高权限。主账号被严重封禁后将无法登录进入演武大厅；造物主 PC 可随时在此页或登录殿堂右上角紧急仲裁通道一键解封。
+        </div>
+
+        <div style="padding:18px;border-radius:14px;background:rgba(15,23,42,0.95);border:2px solid ${isSevere ? "#ff4757" : "#ffd700"};box-shadow:0 10px 30px rgba(0,0,0,0.8);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="padding:2px 8px;border-radius:6px;background:rgba(255,215,0,0.2);border:1px solid #ffd700;color:#ffd700;font-size:11.5px;font-weight:900;">👑 核心主账号</span>
+                <b style="font-size:18px;color:#ffffff;">${mainAcc.nickname || "诸神行者"}</b>
+                <span style="font-size:12px;color:#64748b;font-family:monospace;">UID: ${mainUid}</span>
+              </div>
+              <div style="font-size:13px;color:#cbd5e1;margin-top:8px;">
+                当前状态：${isSevere
+                  ? `<b style="color:#ff4757;font-size:14px;">🚨 严重封禁中（冻结一切大厅与联机权限）</b>`
+                  : `<b style="color:#2ecc71;font-size:14px;">✔ 正常通行（至高权限活跃）</b>`}
+              </div>
+              <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                段位：${rk} &nbsp;|&nbsp; 巅峰：${mainAcc.peakPoints || 0}分 &nbsp;|&nbsp; 信誉：${mainAcc.creditScore ?? 100}分 &nbsp;|&nbsp; 💰${mainAcc.gold || 0} &nbsp;💎${mainAcc.diamonds || 0}
+              </div>
+              ${isSevere ? `
+                <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(255,71,87,0.16);border:1px solid #ff4757;font-size:12px;color:#ff85a2;">
+                  裁决理由：<b>${mainAcc.banReason || "严重违规"}</b><br>
+                  封禁时间：${banTimeStr}
+                </div>` : ""}
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:8px;min-width:170px;">
+              ${isSevere
+                ? `<button type="button" class="btn btn-gold" style="padding:10px 16px;font-size:14px;font-weight:900;box-shadow:0 0 16px rgba(255,215,0,0.5);"
+                     onclick="CreatorSevereBan.unbanMainAccount()">🔓 随时解除严重封禁</button>`
+                : `<button type="button" class="btn" style="padding:10px 16px;font-size:14px;font-weight:900;background:linear-gradient(90deg,#dc2626,#991b1b);border:1.5px solid #ff4757;color:#ffffff;"
+                     onclick="CreatorSevereBan.banMainAccount()">🚨 严重封禁主账号</button>`}
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+};
+
+// 1. 挂载第三页标签【⚖️ 严重封禁】到 Creator 独立控制台顶部导航栏
+(function wireThirdCreatorTab() {
+  if (typeof CreatorConsole === "undefined" || typeof CreatorAccountManager === "undefined") return;
+
+  const _prevCreatorWith2Tabs = CreatorConsole.open.bind(CreatorConsole);
+  CreatorConsole.open = function() {
+    _prevCreatorWith2Tabs();
+    const overlay = document.getElementById("ge-creator-overlay");
+    const panel = overlay?.firstElementChild;
+    const tabBar = panel?.querySelector("#creator-tab-bar");
+    if (!tabBar) return;
+
+    const curTab = CreatorAccountManager.activeTab;
+    tabBar.innerHTML = `
+      <button type="button" class="btn ${curTab === "debug" ? "btn-gold" : ""}" style="padding:6px 14px;font-size:13px;"
+        onclick="CreatorAccountManager.activeTab='debug';CreatorConsole.open()">⚙️ 数值与道具调试</button>
+      <button type="button" class="btn ${curTab === "accounts" ? "btn-cyan" : ""}" style="padding:6px 14px;font-size:13px;"
+        onclick="CreatorAccountManager.activeTab='accounts';CreatorConsole.open()">👥 小号透视与封禁/解封</button>
+      <button type="button" class="btn ${curTab === "severe" ? "" : ""}" style="padding:6px 14px;font-size:13px;${curTab === "severe" ? "background:#dc2626;border:1.5px solid #ffd700;color:#ffffff;font-weight:900;" : "border-color:#ff4757;color:#ff85a2;"}"
+        onclick="CreatorAccountManager.activeTab='severe';CreatorConsole.open()">⚖️ 严重封禁（主账号制裁）</button>
+    `;
+
+    if (curTab === "severe") {
+      const bodyEl = tabBar.nextElementSibling;
+      if (bodyEl) {
+        bodyEl.outerHTML = CreatorSevereBan.renderSevereBanTab();
+      }
+    }
+  };
+
+  // 2. 防止主号被严重封禁后无法进大厅打开后台：在战前登录殿堂右上角为造物主PC提供直达仲裁入口
+  if (typeof AccountGate !== "undefined") {
+    const _prevGateRender = AccountGate.openLoginScreen.bind(AccountGate);
+    AccountGate.openLoginScreen = function() {
+      _prevGateRender();
+      const gate = document.getElementById("account-login-gate");
+      if (!gate || !CreatorConsole.hasPermission || !CreatorConsole.hasPermission()) return;
+
+      const box = gate.firstElementChild;
+      if (box && !box.querySelector("#btn-gate-creator-arbitrate")) {
+        box.insertAdjacentHTML("afterbegin", `
+          <div style="display:flex;justify-content:flex-end;margin-bottom:6px;">
+            <button type="button" id="btn-gate-creator-arbitrate" class="tab-btn"
+              style="border-color:#ff007f;color:#ffd700;background:rgba(255,0,127,0.16);font-weight:900;"
+              onclick="CreatorAccountManager.activeTab='severe';CreatorConsole.open()">👑 造物主紧急仲裁 / 随时解封</button>
+          </div>`);
+      }
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
