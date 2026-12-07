@@ -19412,6 +19412,67 @@ window.addEventListener("DOMContentLoaded", () => {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底消除顶部栏【✨ undefined分】：补全成就点/积分全字段 + 渲染兜底净化
+   ========================================================================== */
+(function fixTopBarUndefinedScore() {
+  function patchPointsAliases(d) {
+    if (!d || typeof d !== "object") return;
+    const num = (v, fb) => (typeof v === "number" && !Number.isNaN(v)) ? v : fb;
+    const pts = num(d.points, num(d.achPoints, num(d.score, num(d.totalScore, num(d.exp, 0)))));
+    d.points = pts;
+    d.achPoints = pts;
+    d.score = pts;
+    d.totalScore = pts;
+    d.exp = pts;
+  }
+
+  // 1. 接入全字段标准化函数，新建/保存任何账号时自动补齐
+  if (typeof window.NormalizeFullAccountFields === "function") {
+    const _prevNorm = window.NormalizeFullAccountFields;
+    window.NormalizeFullAccountFields = function(obj, uid, slot) {
+      const res = _prevNorm(obj, uid, slot);
+      patchPointsAliases(res);
+      return res;
+    };
+  }
+
+  // 2. 拦截顶部状态栏渲染：实时补全字段并将任何残余的 "undefined分" 净化为真实分数
+  if (typeof Game !== "undefined" && typeof Game.syncTopBar === "function") {
+    const _prevSyncBar = Game.syncTopBar.bind(Game);
+    Game.syncTopBar = function() {
+      if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+        patchPointsAliases(DeviceProfile.data);
+      }
+      _prevSyncBar();
+      const nav = document.getElementById("global-navbar");
+      if (nav && nav.innerHTML.includes("undefined")) {
+        const realPts = DeviceProfile?.data?.points ?? 0;
+        nav.querySelectorAll("span, div, b").forEach(el => {
+          if (el.children.length === 0 && (el.textContent || "").includes("undefined分")) {
+            el.textContent = el.textContent.replace(/undefined分/g, `${realPts}分`);
+          }
+        });
+      }
+    };
+  }
+
+  // 3. 立即清洗当前内存档案与本机注册表并刷新顶部栏
+  if (typeof AccountGate !== "undefined") {
+    const reg = AccountGate.loadRegistry();
+    Object.values(reg).forEach(acc => patchPointsAliases(acc));
+    AccountGate.saveRegistry(reg);
+  }
+  if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+    patchPointsAliases(DeviceProfile.data);
+    DeviceProfile.save();
+  }
+  if (typeof Game !== "undefined" && Game.syncTopBar) {
+    Game.syncTopBar();
+  }
+})();
+</script>
 
 </body>
 </html>
