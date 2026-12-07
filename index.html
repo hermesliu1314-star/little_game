@@ -13225,6 +13225,1990 @@ if (typeof BigEmblems !== "undefined" && typeof BigEmblems.renderHomeShowcase ==
   BigEmblems.renderHomeShowcase();
 }
 </script>
+<style>
+/* 1. 彻底消灭全界面空置的“小白框”与半透明占位残影 */
+.badge-rt:empty, .prof-badge:empty, .rank-pill:empty, .peak-pill:empty,
+#menu-profile-bar > div:empty, .hero-stage > div:empty {
+  display: none !important;
+}
+/* 修复演武大厅“萤火 I”下方重叠的旧版小字残影 */
+#menu-profile-bar .hero-stage { position: relative; z-index: 2; }
+#menu-profile-bar .hero-stage > div { background: transparent !important; }
+
+/* 2. 解决全界面按键与卡片拥挤：宽敞舒适的卡片网格与大触控热区 */
+.grid-cards, #weapon-info-grid, #ach-grid, #shop-grid, #skin-grid {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)) !important;
+  gap: 14px !important;
+  padding: 6px 4px !important;
+}
+.card-3d {
+  padding: 14px !important;
+  border-radius: 14px !important;
+  min-height: 155px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+}
+#global-navbar {
+  padding: 8px 12px !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+}
+#global-navbar .nav-btn {
+  padding: 8px 12px !important;
+  font-size: 13px !important;
+  border-radius: 10px !important;
+}
+</style>
+
+<script>
+(function purgeWhiteBoxesAndFixAllWeaponCards() {
+  // 1. 清除所有无文字的空小白框（如卡片右上角空白角标）
+  function cleanEmptyBoxes() {
+    document.querySelectorAll(".badge-rt, .tag, .pill, span, div").forEach(el => {
+      if (el.children.length === 0 && (el.textContent || "").trim() === "") {
+        const bg = getComputedStyle(el).backgroundColor;
+        if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
+          el.style.display = "none";
+        }
+      }
+    });
+
+    // 2. 给【⚔️ 武器信息】页面的“每一把武器”100% 挂上金色【📊 真实评分详解 >>】按钮
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const isWeaponScreen = activeScreen.id.includes("weapon") || (activeScreen.textContent || "").includes("武器信息与战力精通殿堂");
+    if (!isWeaponScreen) return;
+
+    activeScreen.querySelectorAll(".card-3d").forEach(card => {
+      if (card.closest("#modal-universal")) return;
+      if (card.querySelector(".btn-real-perf-detail")) return;
+
+      // 精准提取本卡片的兵器名称（跳过第一行熟练度，取兵器大字标题）
+      const allLines = (card.innerText || "").split("\n").map(s => s.trim()).filter(Boolean);
+      const skipPrefixes = ["沉睡未醒", "星火初燃", "渐入佳境", "行云流水", "疾风骤雨", "月白风清", "天衣无缝", "真实评分", "表现分", "累计", "尚未", "本源", "万象"];
+      const wName = allLines.find(line =>
+        line.length >= 1 && line.length <= 16 &&
+        !skipPrefixes.some(p => line.startsWith(p)) &&
+        !/^\d+$/.test(line)
+      ) || "刀";
+
+      const btn = document.createElement("button");
+      btn.className = "tab-btn btn-real-perf-detail";
+      btn.style.cssText = "margin-top:8px;width:100%;padding:7px 10px;border-radius:8px;border:1.5px solid #ffd700;color:#ffd700;background:rgba(255,215,0,0.14);font-weight:900;font-size:12.5px;cursor:pointer;";
+      btn.textContent = "📊 真实评分详解 >>";
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        if (typeof WeaponDetailView !== "undefined") WeaponDetailView.open(wName);
+      };
+      card.appendChild(btn);
+    });
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    cleanEmptyBoxes();
+    const obs = new MutationObserver(() => cleanEmptyBoxes());
+    obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  });
+})();
+</script>
+<script>
+const UltraIcons = { creditScore: {}, creditStar: {}, prof: {} };
+
+UltraIcons.buildCreditScore = function(score) {
+  const lv = Math.min(10, Math.max(0, Math.floor(Number(score || 0) / 10)));
+  const specs = [
+    { top: "#475569", bot: "#0f172a", rim: "#64748b", gem: "#94a3b8", wing: 0, halo: 0, crack: 2 }, // 0-9
+    { top: "#64748b", bot: "#1e293b", rim: "#94a3b8", gem: "#cbd5e1", wing: 0, halo: 0, crack: 1 }, // 10-19
+    { top: "#92400e", bot: "#451a03", rim: "#d97706", gem: "#fbbf24", wing: 0, halo: 0, crack: 1 }, // 20-29
+    { top: "#c2410c", bot: "#431407", rim: "#fb923c", gem: "#fed7aa", wing: 1, halo: 0, crack: 0 }, // 30-39
+    { top: "#1d4ed8", bot: "#172554", rim: "#60a5fa", gem: "#dbeafe", wing: 1, halo: 0, crack: 0 }, // 40-49
+    { top: "#059669", bot: "#022c22", rim: "#34d399", gem: "#d1fae5", wing: 1, halo: 0, crack: 0 }, // 50-59
+    { top: "#0284c7", bot: "#082f49", rim: "#00f2fe", gem: "#ffffff", wing: 2, halo: 1, crack: 0 }, // 60-69
+    { top: "#7e22ce", bot: "#2e1065", rim: "#e879f9", gem: "#ffffff", wing: 2, halo: 1, crack: 0 }, // 70-79
+    { top: "#d97706", bot: "#451a03", rim: "#ffd700", gem: "#fef9c3", wing: 3, halo: 1, crack: 0 }, // 80-89
+    { top: "#be185d", bot: "#500724", rim: "#ffd700", gem: "#ffffff", wing: 3, halo: 2, crack: 0 }, // 90-99
+    { top: "#ff007f", bot: "#3b0764", rim: "#ffd700", gem: "#00f2fe", wing: 3, halo: 2, crack: 0 }  // 100
+  ];
+  const s = specs[lv], gid = `ucs_g_${lv}`;
+  const haloSvg = s.halo === 2
+    ? `<circle cx="24" cy="24" r="22.5" fill="none" stroke="#ffd700" stroke-width="1.6" stroke-dasharray="6 3" class="em-spin48-cw"/>
+       <circle cx="24" cy="24" r="19.5" fill="none" stroke="#00f2fe" stroke-width="1.2" stroke-dasharray="4 4" class="em-spin48-ccw"/>`
+    : (s.halo === 1 ? `<circle cx="24" cy="24" r="21" fill="none" stroke="${s.rim}" stroke-width="1.3" stroke-dasharray="5 3"/>` : "");
+  const wingSvg = s.wing >= 2
+    ? `<path d="M2 14 Q12 10 18 22 L14 32 Q6 26 2 14 Z" fill="${s.rim}" opacity="0.55"/>
+       <path d="M46 14 Q36 10 30 22 L34 32 Q42 26 46 14 Z" fill="${s.rim}" opacity="0.55"/>`
+    : "";
+  const innerSvg = s.crack > 0
+    ? `<path d="M19 10 L25 18 L20 25 L26 35" fill="none" stroke="#020617" stroke-width="2.4" stroke-linecap="round"/>`
+    : `<polygon points="24,11 32,23 24,35 16,23" fill="${s.gem}" stroke="#ffffff" stroke-width="1.3"/>
+       <circle cx="24" cy="23" r="3" fill="${s.top}"/>`;
+
+  return `<svg style="width:28px;height:28px;overflow:visible;" viewBox="0 0 48 48">
+    <defs>
+      <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${s.top}"/><stop offset="100%" stop-color="${s.bot}"/>
+      </linearGradient>
+    </defs>
+    ${haloSvg}${wingSvg}
+    <path d="M24 5 L40 12 V24 C40 35 24 44 24 44 C24 44 8 35 8 24 V12 Z" fill="url(#${gid})" stroke="${s.rim}" stroke-width="2.4"/>
+    <path d="M24 9 L36 14.5 V23.5 C36 32 24 39.5 24 39.5 C24 39.5 12 32 12 23.5 V14.5 Z" fill="none" stroke="#ffffff" stroke-width="0.9" opacity="0.5"/>
+    ${innerSvg}
+  </svg>`;
+};
+if (typeof CreditSystem !== "undefined") CreditSystem.getScoreSVG = UltraIcons.buildCreditScore;
+</script>
+<style>
+.em-spin48-cw { transform-origin: 24px 24px; animation: emblemSpinCW 8s linear infinite; }
+.em-spin48-ccw { transform-origin: 24px 24px; animation: emblemSpinCCW 6s linear infinite; }
+</style>
+
+<script>
+UltraIcons.buildCreditStar = function(starInfo) {
+  const s = Math.max(1, Math.min(7, Number(starInfo.star || 3)));
+  const col = starInfo.col || "#38bdf8";
+  let starsSvg = "";
+  for (let i = 0; i < s; i++) {
+    const ang = -Math.PI / 2 + (i - (s - 1) / 2) * 0.45;
+    const sx = 24 + Math.cos(ang) * 19.5;
+    const sy = 23 + Math.sin(ang) * 19.5;
+    const fill = s >= 6 ? "#ffd700" : (s >= 4 ? "#ffffff" : col);
+    starsSvg += `<polygon points="${sx},${sy-3.6} ${sx+1.1},${sy-1.1} ${sx+3.6},${sy} ${sx+1.1},${sy+1.1} ${sx},${sy+3.6} ${sx-1.1},${sy+1.1} ${sx-3.6},${sy} ${sx-1.1},${sy-1.1}" fill="${fill}"/>`;
+  }
+  const outerRing = s >= 5
+    ? `<circle cx="24" cy="25" r="16.5" fill="none" stroke="${col}" stroke-width="1.5" stroke-dasharray="6 3" class="em-spin48-cw"/>`
+    : `<circle cx="24" cy="25" r="15" fill="none" stroke="${col}" stroke-width="1.1" opacity="0.5"/>`;
+  return `<svg style="width:28px;height:28px;overflow:visible;opacity:${starInfo.bright};filter:${s >= 4 ? `drop-shadow(0 0 7px ${col})` : "none"};" viewBox="0 0 48 48">
+    ${outerRing}${starsSvg}
+    <polygon points="24,11 37,25 24,41 11,25" fill="${col}33" stroke="${col}" stroke-width="2.2"/>
+    <polygon points="24,16 32,25 24,35 16,25" fill="${s >= 5 ? "#ffffff" : col}" opacity="0.85"/>
+    <circle cx="24" cy="25" r="3.5" fill="#ffd700"/>
+  </svg>`;
+};
+if (typeof CreditSystem !== "undefined") {
+  CreditSystem.getStarSVG = UltraIcons.buildCreditStar;
+  if (typeof CreditSystem.renderHomeWidget === "function") CreditSystem.renderHomeWidget();
+}
+</script>
+<script>
+const EpicRankArt = { big: {}, small: {} };
+
+EpicRankArt.big[0] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="er0_bg_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a7f3d0" stop-opacity="0.88"/>
+      <stop offset="45%" stop-color="#10b981" stop-opacity="0.36"/>
+      <stop offset="78%" stop-color="#065f46" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="er0_metal_rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ecfdf5"/>
+      <stop offset="30%" stop-color="#6ee7b7"/>
+      <stop offset="70%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="er0_lantern_body" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0f2942" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#064e3b" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#022c22" stop-opacity="0.98"/>
+    </linearGradient>
+    <radialGradient id="er0_firefly_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="40%" stop-color="#d1fae5"/>
+      <stop offset="75%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="er0_leaf_wing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#a7f3d0" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#059669" stop-opacity="0.2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 森夜呼吸灵气光晕与双层虚线星轨 -->
+  <circle cx="60" cy="60" r="57" fill="url(#er0_bg_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="52" fill="none" stroke="#6ee7b7" stroke-width="1" stroke-dasharray="3 4" opacity="0.7" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#10b981" stroke-width="0.9" stroke-dasharray="8 4" opacity="0.55" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右对称双层翡翠灵叶与藤蔓托翼 -->
+  <path d="M12 76 Q32 58 60 72 Q88 58 108 76 Q86 92 60 84 Q34 92 12 76 Z" fill="url(#er0_leaf_wing)" stroke="url(#er0_metal_rim)" stroke-width="1.6"/>
+  <path d="M20 66 Q38 50 60 62 Q82 50 100 66 Q82 78 60 72 Q38 78 20 66 Z" fill="rgba(167,243,208,0.22)" stroke="#a7f3d0" stroke-width="1.2"/>
+  <path d="M26 86 Q44 96 60 92 Q76 96 94 86" fill="none" stroke="#34d399" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M16 48 Q28 40 36 52" fill="none" stroke="#6ee7b7" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M104 48 Q92 40 84 52" fill="none" stroke="#6ee7b7" stroke-width="1.3" stroke-linecap="round"/>
+  <!-- 3. 提灯顶部挂环与宝盖 -->
+  <circle cx="60" cy="11" r="4.5" fill="none" stroke="url(#er0_metal_rim)" stroke-width="2"/>
+  <polygon points="44,21 60,14 76,21 72,25 48,25" fill="url(#er0_metal_rim)" stroke="#ffffff" stroke-width="0.9"/>
+
+  <!-- 4. 琉璃提灯六边形主体与内部雕花窗棂 -->
+  <polygon points="46,25 74,25 86,44 78,80 42,80 34,44" fill="url(#er0_lantern_body)" stroke="url(#er0_metal_rim)" stroke-width="2.4"/>
+  <polygon points="49,29 71,29 80,45 73,75 47,75 40,45" fill="none" stroke="#a7f3d0" stroke-width="1" opacity="0.75"/>
+  <line x1="60" y1="25" x2="60" y2="80" stroke="#6ee7b7" stroke-width="0.9" opacity="0.45"/>
+  <line x1="34" y1="44" x2="86" y2="44" stroke="#6ee7b7" stroke-width="0.9" opacity="0.45"/>
+  <line x1="40" y1="62" x2="80" y2="62" stroke="#6ee7b7" stroke-width="0.8" opacity="0.35"/>
+
+  <!-- 5. 提灯底座莲台与垂坠流苏 -->
+  <polygon points="42,80 78,80 72,87 48,87" fill="url(#er0_metal_rim)" stroke="#ffffff" stroke-width="0.8"/>
+  <polygon points="54,87 66,87 60,104" fill="#34d399" stroke="#a7f3d0" stroke-width="1"/>
+  <circle cx="60" cy="107" r="2.8" fill="#ecfdf5"/>
+
+  <!-- 6. 提灯中央萤火神核与菱形结界 -->
+  <circle cx="60" cy="53" r="19" fill="url(#er0_firefly_core)" class="em-breath"/>
+  <polygon points="60,36 73,53 60,70 47,53" fill="rgba(209,250,229,0.28)" stroke="#ecfdf5" stroke-width="1.5"/>
+  <circle cx="60" cy="53" r="7.5" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+  <circle cx="60" cy="53" r="3.6" fill="#ffffff"/>
+
+  <!-- 7. 环绕飞舞的森夜流萤光点群 -->
+  <circle cx="22" cy="28" r="3.2" fill="#a7f3d0" class="em-float"/>
+  <circle cx="22" cy="28" r="1.4" fill="#ffffff"/>
+  <circle cx="98" cy="26" r="2.8" fill="#6ee7b7" class="em-float"/>
+  <circle cx="18" cy="56" r="2.4" fill="#34d399" class="em-breath"/>
+  <circle cx="102" cy="58" r="2.6" fill="#a7f3d0" class="em-breath"/>
+  <circle cx="30" cy="95" r="2.2" fill="#6ee7b7" class="em-float"/>
+  <circle cx="90" cy="95" r="2.2" fill="#6ee7b7" class="em-float"/>
+</svg>`;
+
+EpicRankArt.small[0] = EpicRankArt.big[0].replace('class="hero-big-svg"', 'class="rank-svg"');
+BigEmblems.rank[0] = EpicRankArt.big[0];
+if (typeof EmblemCraft !== "undefined") EmblemCraft.rank[0] = EpicRankArt.small[0];
+</script>
+<script>
+EpicRankArt.big[1] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="er1_sky_aura" cx="50%" cy="55%" r="52%">
+      <stop offset="0%" stop-color="#ffe4e6" stop-opacity="0.9"/>
+      <stop offset="45%" stop-color="#ffafbd" stop-opacity="0.42"/>
+      <stop offset="80%" stop-color="#f43f5e" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <radialGradient id="er1_sun_disc" cx="50%" cy="68%" r="58%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="32%" stop-color="#fef08a"/>
+      <stop offset="68%" stop-color="#ffafbd"/>
+      <stop offset="100%" stop-color="#fb7185"/>
+    </radialGradient>
+    <linearGradient id="er1_wing_grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#e0eafc"/>
+      <stop offset="100%" stop-color="#ffafbd"/>
+    </linearGradient>
+    <linearGradient id="er1_cloud_grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffafbd" stop-opacity="0.3"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#e0eafc" stop-opacity="0.3"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 破晓霞光天幕与旋转日冕星环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#er1_sky_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="51" fill="none" stroke="#ffafbd" stroke-width="1.1" stroke-dasharray="5 3" opacity="0.7" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="44" fill="none" stroke="#e0eafc" stroke-width="0.9" stroke-dasharray="3 5" opacity="0.55"/>
+
+  <!-- 2. 左右展开的三重破晓圣光飞翼 -->
+  <path d="M6 46 Q26 30 44 54 L36 68 Q18 62 6 46 Z" fill="url(#er1_wing_grad)" stroke="#ffffff" stroke-width="1.3"/>
+  <path d="M114 46 Q94 30 76 54 L84 68 Q102 62 114 46 Z" fill="url(#er1_wing_grad)" stroke="#ffffff" stroke-width="1.3"/>
+  <path d="M12 62 Q30 50 44 66 L38 76 Q22 72 12 62 Z" fill="rgba(255,175,189,0.55)" stroke="#ffafbd" stroke-width="1.1"/>
+  <path d="M108 62 Q90 50 76 66 L82 76 Q98 72 108 62 Z" fill="rgba(255,175,189,0.55)" stroke="#ffafbd" stroke-width="1.1"/>
+  <path d="M22 74 Q36 66 46 76 L41 83 Q30 80 22 74 Z" fill="rgba(224,234,252,0.5)"/>
+  <path d="M98 74 Q84 66 74 76 L79 83 Q90 80 98 74 Z" fill="rgba(224,234,252,0.5)"/>
+  <!-- 3. 破晓九道太阳射线 -->
+  <line x1="60" y1="8" x2="60" y2="34" stroke="#ffd700" stroke-width="3.2" stroke-linecap="round" class="em-breath"/>
+  <line x1="38" y1="15" x2="48" y2="38" stroke="#ffafbd" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="82" y1="15" x2="72" y2="38" stroke="#ffafbd" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="20" y1="29" x2="38" y2="46" stroke="#e0eafc" stroke-width="2" stroke-linecap="round"/>
+  <line x1="100" y1="29" x2="82" y2="46" stroke="#e0eafc" stroke-width="2" stroke-linecap="round"/>
+  <line x1="49" y1="11" x2="54" y2="35" stroke="#fef08a" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="71" y1="11" x2="66" y2="35" stroke="#fef08a" stroke-width="1.5" stroke-linecap="round"/>
+
+  <!-- 4. 破晓朝阳半轮与内部光晕环 -->
+  <path d="M28 76 A32 32 0 0 1 92 76 Z" fill="url(#er1_sun_disc)" stroke="#ffffff" stroke-width="2.2"/>
+  <path d="M36 76 A24 24 0 0 1 84 76" fill="none" stroke="#ffffff" stroke-width="1.2" opacity="0.8"/>
+
+  <!-- 5. 朝阳中央四芒启明星徽 -->
+  <polygon points="60,48 64,59 75,63 64,67 60,78 56,67 45,63 56,59" fill="#ffffff" stroke="#fb7185" stroke-width="1" class="em-breath"/>
+
+  <!-- 6. 四重海天交界流云波涛与倒影 -->
+  <path d="M10 77 Q35 72 60 77 T110 77" fill="none" stroke="url(#er1_cloud_grad)" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M20 85 Q40 81 60 85 T100 85" fill="none" stroke="#e0eafc" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/>
+  <path d="M32 92 Q46 89 60 92 T88 92" fill="none" stroke="#ffafbd" stroke-width="1.8" stroke-linecap="round" opacity="0.75"/>
+  <path d="M44 99 L76 99" stroke="#fef08a" stroke-width="1.5" stroke-linecap="round" opacity="0.65"/>
+
+  <!-- 7. 天穹启明星辰点缀 -->
+  <polygon points="60,2 62,6 66,8 62,10 60,14 58,10 54,8 58,6" fill="#ffffff"/>
+  <circle cx="28" cy="18" r="2.2" fill="#fef08a" class="em-float"/>
+  <circle cx="92" cy="18" r="2.2" fill="#fef08a" class="em-float"/>
+  <circle cx="60" cy="107" r="3" fill="#ffafbd" stroke="#ffffff" stroke-width="1"/>
+</svg>`;
+
+EpicRankArt.small[1] = EpicRankArt.big[1].replace('class="hero-big-svg"', 'class="rank-svg"');
+BigEmblems.rank[1] = EpicRankArt.big[1];
+if (typeof EmblemCraft !== "undefined") EmblemCraft.rank[1] = EpicRankArt.small[1];
+if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+</script>
+<script>
+EpicRankArt.big[2] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="er2_gold_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.92"/>
+      <stop offset="45%" stop-color="#f59e0b" stop-opacity="0.45"/>
+      <stop offset="80%" stop-color="#92400e" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="er2_gold_plate" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="28%" stop-color="#fef08a"/>
+      <stop offset="68%" stop-color="#f6d365"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="er2_bronze_deep" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#b45309"/>
+      <stop offset="50%" stop-color="#78350f"/>
+      <stop offset="100%" stop-color="#451a03"/>
+    </linearGradient>
+    <linearGradient id="er2_wing_shine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#fda085"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 皇家鎏金呼吸光晕与双旋星轨法环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#er2_gold_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="51" fill="none" stroke="#f6d365" stroke-width="1.3" stroke-dasharray="7 3" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="45" fill="none" stroke="#fef08a" stroke-width="0.9" stroke-dasharray="3 4" opacity="0.7" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右展开的三重黄金雕塑羽翼 -->
+  <path d="M4 32 Q26 20 44 44 L36 62 Q16 54 4 32 Z" fill="url(#er2_wing_shine)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M116 32 Q94 20 76 44 L84 62 Q104 54 116 32 Z" fill="url(#er2_wing_shine)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M10 50 Q28 40 44 58 L38 74 Q20 68 10 50 Z" fill="url(#er2_gold_plate)" stroke="#fde047" stroke-width="1.2"/>
+  <path d="M110 50 Q92 40 76 58 L82 74 Q100 68 110 50 Z" fill="url(#er2_gold_plate)" stroke="#fde047" stroke-width="1.2"/>
+  <path d="M18 68 Q34 60 45 72 L40 85 Q26 80 18 68 Z" fill="url(#er2_bronze_deep)" stroke="#f6d365" stroke-width="1.1"/>
+  <path d="M102 68 Q86 60 75 72 L80 85 Q94 80 102 68 Z" fill="url(#er2_bronze_deep)" stroke="#f6d365" stroke-width="1.1"/>
+  <!-- 3. 圣盾顶部三尖黄金王冠 -->
+  <polygon points="44,18 50,8 60,15 70,8 76,18 72,22 48,22" fill="url(#er2_gold_plate)" stroke="#ffffff" stroke-width="1"/>
+  <circle cx="60" cy="4" r="2.5" fill="#ffffff" class="em-breath"/>
+
+  <!-- 4. 中央六边形皇家鎏金圣盾与重装镶边 -->
+  <polygon points="60,16 84,42 76,94 60,110 44,94 36,42" fill="url(#er2_bronze_deep)" stroke="url(#er2_gold_plate)" stroke-width="2.6"/>
+  <polygon points="60,23 78,44 71,89 60,102 49,89 42,44" fill="url(#er2_gold_plate)" stroke="#ffffff" stroke-width="1.2"/>
+  <polygon points="60,30 72,46 67,83 60,94 53,83 48,46" fill="url(#er2_bronze_deep)" stroke="#fef08a" stroke-width="1"/>
+
+  <!-- 5. 盾心多切面金钻与四芒星芒 -->
+  <polygon points="60,38 71,58 60,78 49,58" fill="#ffffff" stroke="#f59e0b" stroke-width="1.6"/>
+  <polygon points="60,44 67,58 60,72 53,58" fill="url(#er2_gold_plate)"/>
+  <line x1="60" y1="38" x2="60" y2="78" stroke="#ffffff" stroke-width="1"/>
+  <line x1="49" y1="58" x2="71" y2="58" stroke="#ffffff" stroke-width="1"/>
+  <circle cx="60" cy="58" r="3.5" fill="#d97706" class="em-breath"/>
+
+  <!-- 6. 飞溅的碎金星箔粒子群 -->
+  <polygon points="26,16 28,21 33,23 28,25 26,30 24,25 19,23 24,21" fill="#fef08a" class="em-float"/>
+  <polygon points="94,16 96,21 101,23 96,25 94,30 92,25 87,23 92,21" fill="#fef08a" class="em-float"/>
+  <circle cx="22" cy="92" r="2.6" fill="#fde047" class="em-breath"/>
+  <circle cx="98" cy="92" r="2.6" fill="#fde047" class="em-breath"/>
+  <circle cx="60" cy="115" r="2.8" fill="#ffffff"/>
+</svg>`;
+
+EpicRankArt.small[2] = EpicRankArt.big[2].replace('class="hero-big-svg"', 'class="rank-svg"');
+BigEmblems.rank[2] = EpicRankArt.big[2];
+if (typeof EmblemCraft !== "undefined") EmblemCraft.rank[2] = EpicRankArt.small[2];
+</script>
+<script>
+EpicRankArt.big[3] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="er3_ice_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.92"/>
+      <stop offset="45%" stop-color="#00f2fe" stop-opacity="0.45"/>
+      <stop offset="80%" stop-color="#0369a1" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="er3_crystal_edge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#00f2fe"/>
+      <stop offset="70%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="er3_deep_sapphire" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#082f49"/>
+      <stop offset="50%" stop-color="#0369a1"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="er3_prism_facet" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#00f2fe" stop-opacity="0.2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 极光琉璃光晕与双层旋转晶阵星环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#er3_ice_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="52" fill="none" stroke="#00f2fe" stroke-width="1.2" stroke-dasharray="6 3" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#bae6fd" stroke-width="0.9" stroke-dasharray="3 5" opacity="0.75" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右对称悬浮琉璃水晶护翼 -->
+  <polygon points="8,44 26,24 32,46 26,96 8,76 14,60" fill="rgba(0,242,254,0.28)" stroke="url(#er3_crystal_edge)" stroke-width="1.6"/>
+  <polygon points="112,44 94,24 88,46 94,96 112,76 106,60" fill="rgba(0,242,254,0.28)" stroke="url(#er3_crystal_edge)" stroke-width="1.6"/>
+  <line x1="8" y1="60" x2="32" y2="60" stroke="#ffffff" stroke-width="1" opacity="0.7"/>
+  <line x1="112" y1="60" x2="88" y2="60" stroke="#ffffff" stroke-width="1" opacity="0.7"/>
+  <!-- 3. 顶部与底部悬浮极光水晶尖簇 -->
+  <polygon points="60,3 67,13 60,21 53,13" fill="url(#er3_crystal_edge)" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="60,99 67,107 60,117 53,107" fill="url(#er3_crystal_edge)" stroke="#ffffff" stroke-width="1"/>
+
+  <!-- 4. 八角琉璃净澈圣盾主体 -->
+  <polygon points="38,14 82,14 102,34 102,86 82,106 38,106 18,86 18,34" fill="url(#er3_deep_sapphire)" stroke="url(#er3_crystal_edge)" stroke-width="2.6"/>
+  <polygon points="42,20 78,20 96,38 96,82 78,100 42,100 24,82 24,38" fill="none" stroke="#bae6fd" stroke-width="1.1" opacity="0.8"/>
+
+  <!-- 5. 精密八面宝石切割棱线与反光三角面 -->
+  <polygon points="60,20 96,60 60,100 24,60" fill="url(#er3_prism_facet)" stroke="#ffffff" stroke-width="1.6"/>
+  <line x1="38" y1="14" x2="82" y2="106" stroke="#7dd3fc" stroke-width="1" opacity="0.65"/>
+  <line x1="82" y1="14" x2="38" y2="106" stroke="#7dd3fc" stroke-width="1" opacity="0.65"/>
+  <line x1="18" y1="34" x2="102" y2="86" stroke="#7dd3fc" stroke-width="1" opacity="0.65"/>
+  <line x1="102" y1="34" x2="18" y2="86" stroke="#7dd3fc" stroke-width="1" opacity="0.65"/>
+
+  <!-- 6. 盾心双层琉璃菱晶与纯白极光星核 -->
+  <polygon points="60,34 80,60 60,86 40,60" fill="url(#er3_crystal_edge)" stroke="#ffffff" stroke-width="1.8"/>
+  <polygon points="60,44 71,60 60,76 49,60" fill="#0369a1" stroke="#e0f2fe" stroke-width="1.2"/>
+  <circle cx="60" cy="60" r="6.5" fill="#ffffff" class="em-breath"/>
+  <circle cx="60" cy="60" r="2.8" fill="#00f2fe"/>
+
+  <!-- 7. 四角悬浮寒冰星屑 -->
+  <circle cx="28" cy="18" r="2.5" fill="#ffffff" class="em-float"/>
+  <circle cx="92" cy="18" r="2.5" fill="#ffffff" class="em-float"/>
+  <circle cx="28" cy="102" r="2.5" fill="#00f2fe" class="em-float"/>
+  <circle cx="92" cy="102" r="2.5" fill="#00f2fe" class="em-float"/>
+</svg>`;
+
+EpicRankArt.small[3] = EpicRankArt.big[3].replace('class="hero-big-svg"', 'class="rank-svg"');
+BigEmblems.rank[3] = EpicRankArt.big[3];
+if (typeof EmblemCraft !== "undefined") EmblemCraft.rank[3] = EpicRankArt.small[3];
+if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+</script>
+<script>
+EpicRankArt.big[4] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="er4_moon_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#f8fafc" stop-opacity="0.92"/>
+      <stop offset="45%" stop-color="#93c5fd" stop-opacity="0.45"/>
+      <stop offset="80%" stop-color="#1e3a8a" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="er4_silver_moon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#e0f2fe"/>
+      <stop offset="72%" stop-color="#a1c4fd"/>
+      <stop offset="100%" stop-color="#60a5fa"/>
+    </linearGradient>
+    <linearGradient id="er4_night_sky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="50%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#172554"/>
+    </linearGradient>
+    <linearGradient id="er4_laurel_grad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="50%" stop-color="#e0f2fe"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 广寒银月呼吸光晕与双层逆旋星象仪刻度环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#er4_moon_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="53" fill="none" stroke="#a1c4fd" stroke-width="1.3" stroke-dasharray="9 3 2 3"/>
+    <circle cx="60" cy="7" r="2.8" fill="#ffffff"/>
+    <circle cx="60" cy="113" r="2.8" fill="#a1c4fd"/>
+  </g>
+  <g class="em-spin120-ccw">
+    <circle cx="60" cy="60" r="47" fill="none" stroke="#e0f2fe" stroke-width="0.9" stroke-dasharray="4 4" opacity="0.75"/>
+    <circle cx="13" cy="60" r="2.4" fill="#e0f2fe"/>
+    <circle cx="107" cy="60" r="2.4" fill="#e0f2fe"/>
+  </g>
+
+  <!-- 2. 左右环抱的月桂银叶枝蔓圣翼 -->
+  <path d="M22 92 C8 74 8 44 26 24 C18 46 20 72 34 88 Z" fill="url(#er4_laurel_grad)" opacity="0.72"/>
+  <path d="M98 92 C112 74 112 44 94 24 C102 46 100 72 86 88 Z" fill="url(#er4_laurel_grad)" opacity="0.72"/>
+  <path d="M16 58 L28 52 M16 70 L30 65 M22 82 L35 78" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M104 58 L92 52 M104 70 L90 65 M98 82 L85 78" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
+  <!-- 3. 永夜星穹深蓝结界圆盘 -->
+  <circle cx="60" cy="60" r="40" fill="url(#er4_night_sky)" stroke="url(#er4_silver_moon)" stroke-width="2.4"/>
+  <circle cx="60" cy="60" r="35" fill="none" stroke="#93c5fd" stroke-width="0.9" stroke-dasharray="2 3" opacity="0.6"/>
+
+  <!-- 4. 广寒双叠流光皓月弯轮 -->
+  <path d="M68 24 A34 34 0 1 0 92 84 A26 26 0 1 1 68 24 Z" fill="url(#er4_silver_moon)" stroke="#ffffff" stroke-width="1.6"/>
+  <path d="M65 31 A27 27 0 1 0 83 78 A22 22 0 1 1 65 31 Z" fill="rgba(255,255,255,0.42)"/>
+
+  <!-- 5. 月心八芒太阴北极星徽 -->
+  <polygon points="75,38 78,49 89,52 78,55 75,66 72,55 61,52 72,49" fill="#ffffff" stroke="#60a5fa" stroke-width="1" class="em-breath"/>
+  <polygon points="88,26 90,31 95,33 90,35 88,40 86,35 81,33 86,31" fill="#e0f2fe" class="em-float"/>
+
+  <!-- 6. 环绕月轮的永夜星辰点缀与底部月桂冠扣 -->
+  <circle cx="48" cy="40" r="2.2" fill="#ffffff"/>
+  <circle cx="40" cy="58" r="1.8" fill="#bae6fd"/>
+  <circle cx="48" cy="76" r="2.2" fill="#e0f2fe"/>
+  <circle cx="64" cy="84" r="1.8" fill="#ffffff"/>
+  <polygon points="60,96 68,104 60,112 52,104" fill="url(#er4_silver_moon)" stroke="#ffffff" stroke-width="1.2"/>
+  <circle cx="60" cy="104" r="2.6" fill="#1e3a8a"/>
+</svg>`;
+
+EpicRankArt.small[4] = EpicRankArt.big[4].replace('class="hero-big-svg"', 'class="rank-svg"');
+BigEmblems.rank[4] = EpicRankArt.big[4];
+if (typeof EmblemCraft !== "undefined") EmblemCraft.rank[4] = EpicRankArt.small[4];
+</script>
+<script>
+EpicRankArt.big[5] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="er5_nebula_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#f3e8ff" stop-opacity="0.94"/>
+      <stop offset="40%" stop-color="#a29bfe" stop-opacity="0.52"/>
+      <stop offset="75%" stop-color="#4c1d95" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="er5_arm_cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00f2fe"/>
+      <stop offset="50%" stop-color="#a29bfe"/>
+      <stop offset="100%" stop-color="#6d28d9"/>
+    </linearGradient>
+    <linearGradient id="er5_arm_gold" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffd700"/>
+      <stop offset="50%" stop-color="#e056fd"/>
+      <stop offset="100%" stop-color="#4834d4"/>
+    </linearGradient>
+    <radialGradient id="er5_core_star" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#e9d5ff"/>
+      <stop offset="80%" stop-color="#9333ea"/>
+      <stop offset="100%" stop-color="#3b0764"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 深空星云紫金光晕与外层宇宙经纬仪 -->
+  <circle cx="60" cy="60" r="58" fill="url(#er5_nebula_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="54" fill="none" stroke="#a29bfe" stroke-width="1.1" stroke-dasharray="4 4" opacity="0.65"/>
+
+  <!-- 2. 正向公转的交叉双星河主旋臂与伴生恒星团 -->
+  <g class="em-spin120-cw">
+    <ellipse cx="60" cy="60" rx="55" ry="21" transform="rotate(-32 60 60)" fill="none" stroke="url(#er5_arm_cyan)" stroke-width="3.6"/>
+    <ellipse cx="60" cy="60" rx="51" ry="17" transform="rotate(-32 60 60)" fill="none" stroke="#ffffff" stroke-width="0.9" stroke-dasharray="8 6" opacity="0.75"/>
+    <ellipse cx="60" cy="60" rx="55" ry="21" transform="rotate(32 60 60)" fill="none" stroke="url(#er5_arm_gold)" stroke-width="3.2"/>
+    <ellipse cx="60" cy="60" rx="51" ry="17" transform="rotate(32 60 60)" fill="none" stroke="#ffd700" stroke-width="0.9" stroke-dasharray="6 8" opacity="0.75"/>
+    <circle cx="13" cy="33" r="4" fill="#ffd700" stroke="#ffffff" stroke-width="1"/>
+    <circle cx="107" cy="87" r="4" fill="#00f2fe" stroke="#ffffff" stroke-width="1"/>
+    <circle cx="106" cy="31" r="3.4" fill="#e056fd" stroke="#ffffff" stroke-width="0.9"/>
+    <circle cx="14" cy="89" r="3.4" fill="#ffffff"/>
+  </g>
+  <!-- 3. 逆向旋转的星云内轨道与八芒星芒结界 -->
+  <g class="em-spin120-ccw">
+    <circle cx="60" cy="60" r="35" fill="none" stroke="#c084fc" stroke-width="1.6" stroke-dasharray="7 4"/>
+    <circle cx="60" cy="60" r="28" fill="none" stroke="#00f2fe" stroke-width="1" stroke-dasharray="3 5" opacity="0.8"/>
+    <polygon points="60,18 65,55 102,60 65,65 60,102 55,65 18,60 55,55" fill="rgba(162,155,254,0.36)" stroke="#e9d5ff" stroke-width="1"/>
+    <polygon points="32,32 60,54 88,32 66,60 88,88 60,66 32,88 54,60" fill="rgba(0,242,254,0.28)"/>
+  </g>
+
+  <!-- 4. 银河中心双环白矮星主星核 -->
+  <circle cx="60" cy="60" r="16" fill="url(#er5_core_star)" stroke="#ffffff" stroke-width="2.4" class="em-breath"/>
+  <circle cx="60" cy="60" r="10.5" fill="none" stroke="#ffd700" stroke-width="1.4" stroke-dasharray="4 2"/>
+  <circle cx="60" cy="60" r="5.5" fill="#ffffff"/>
+
+  <!-- 5. 银河外围闪烁的流转星尘 -->
+  <polygon points="60,4 62,9 67,11 62,13 60,18 58,13 53,11 58,9" fill="#ffd700" class="em-float"/>
+  <polygon points="60,102 62,107 67,109 62,111 60,116 58,111 53,109 58,107" fill="#00f2fe" class="em-float"/>
+  <circle cx="28" cy="16" r="2.2" fill="#e9d5ff"/>
+  <circle cx="92" cy="104" r="2.2" fill="#ffd700"/>
+</svg>`;
+
+EpicRankArt.small[5] = EpicRankArt.big[5].replace('class="hero-big-svg"', 'class="rank-svg"');
+BigEmblems.rank[5] = EpicRankArt.big[5];
+if (typeof EmblemCraft !== "undefined") EmblemCraft.rank[5] = EpicRankArt.small[5];
+if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+</script>
+<script>
+EpicRankArt.big[6] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="er6_sun_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="35%" stop-color="#ffd700" stop-opacity="0.65"/>
+      <stop offset="72%" stop-color="#ea580c" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="er6_corona_ray" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="40%" stop-color="#fef08a"/>
+      <stop offset="75%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#dc2626"/>
+    </linearGradient>
+    <linearGradient id="er6_wing_gold" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff9f43"/>
+      <stop offset="50%" stop-color="#ffd700"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="er6_solar_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#fef08a"/>
+      <stop offset="85%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 烈日凌空呼吸光晕与外层日冕星轨 -->
+  <circle cx="60" cy="60" r="58" fill="url(#er6_sun_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="54" fill="none" stroke="#ffd700" stroke-width="1.3" stroke-dasharray="8 3" opacity="0.75"/>
+
+  <!-- 2. 正向旋转的十六道日冕神芒太阳轮 -->
+  <g class="em-spin120-cw">
+    <polygon points="60,2 67,33 98,14 78,42 118,46 84,60 118,74 78,78 98,106 67,87 60,118 53,87 22,106 42,78 2,74 36,60 2,46 42,42 22,14 53,33" fill="url(#er6_corona_ray)" stroke="#ffffff" stroke-width="0.9" opacity="0.9"/>
+    <circle cx="60" cy="60" r="46" fill="none" stroke="#fef08a" stroke-width="1.2" stroke-dasharray="5 4"/>
+  </g>
+
+  <!-- 3. 左右对称展翅的金乌神鸟双层烈焰羽翼 -->
+  <path d="M4 34 Q24 22 40 48 L32 62 Q14 56 4 34 Z" fill="url(#er6_wing_gold)" stroke="#ffffff" stroke-width="1.2" opacity="0.85"/>
+  <path d="M116 34 Q96 22 80 48 L88 62 Q106 56 116 34 Z" fill="url(#er6_wing_gold)" stroke="#ffffff" stroke-width="1.2" opacity="0.85"/>
+  <path d="M10 56 Q28 48 40 64 L34 74 Q18 70 10 56 Z" fill="#f59e0b" opacity="0.7"/>
+  <path d="M110 56 Q92 48 80 64 L86 74 Q102 70 110 56 Z" fill="#f59e0b" opacity="0.7"/>
+  <!-- 4. 逆向旋转的赤金日晷刻度内环与八角圣印 -->
+  <g class="em-spin120-ccw">
+    <circle cx="60" cy="60" r="36" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-dasharray="6 3"/>
+    <polygon points="34,34 86,34 86,86 34,86" fill="none" stroke="#ffd700" stroke-width="1.4"/>
+    <polygon points="60,23 97,60 60,97 23,60" fill="none" stroke="#ff9f43" stroke-width="1.4"/>
+  </g>
+
+  <!-- 5. 悬浮于日轮上方的黄金太阳神王冠 -->
+  <polygon points="46,24 51,14 60,21 69,14 74,24 71,28 49,28" fill="#ffd700" stroke="#ffffff" stroke-width="1.1"/>
+  <circle cx="60" cy="10" r="2.4" fill="#ffffff" class="em-breath"/>
+
+  <!-- 6. 中央炽白黄金太阳神核与三层光环 -->
+  <circle cx="60" cy="60" r="23" fill="url(#er6_solar_core)" stroke="#ffffff" stroke-width="2.6" class="em-breath"/>
+  <circle cx="60" cy="60" r="16" fill="none" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4 2"/>
+  <circle cx="60" cy="60" r="9.5" fill="#ffffff"/>
+  <circle cx="60" cy="60" r="4.2" fill="#f59e0b"/>
+
+  <!-- 7. 四方飞溅的日冕耀斑火星 -->
+  <circle cx="24" cy="18" r="2.6" fill="#fef08a" class="em-float"/>
+  <circle cx="96" cy="18" r="2.6" fill="#fef08a" class="em-float"/>
+  <circle cx="24" cy="102" r="2.6" fill="#ff9f43" class="em-float"/>
+  <circle cx="96" cy="102" r="2.6" fill="#ff9f43" class="em-float"/>
+</svg>`;
+
+EpicRankArt.small[6] = EpicRankArt.big[6].replace('class="hero-big-svg"', 'class="rank-svg"');
+BigEmblems.rank[6] = EpicRankArt.big[6];
+if (typeof EmblemCraft !== "undefined") EmblemCraft.rank[6] = EpicRankArt.small[6];
+</script>
+<script>
+EpicRankArt.big[7] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="er7_cosmos_aura" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="32%" stop-color="#ff007f" stop-opacity="0.65"/>
+      <stop offset="65%" stop-color="#ffd700" stop-opacity="0.38"/>
+      <stop offset="88%" stop-color="#00f2fe" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="er7_supreme_grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff007f"/>
+      <stop offset="35%" stop-color="#ffd700"/>
+      <stop offset="70%" stop-color="#00f2fe"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="er7_ring_magenta" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff007f"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ffd700"/>
+    </linearGradient>
+    <radialGradient id="er7_singularity_eye" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#fdf2f8"/>
+      <stop offset="80%" stop-color="#ff007f"/>
+      <stop offset="100%" stop-color="#4c0519"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 执掌宇宙星寰呼吸光晕与创世天球经纬外环 -->
+  <circle cx="60" cy="60" r="58.5" fill="url(#er7_cosmos_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="55.5" fill="none" stroke="url(#er7_supreme_grad)" stroke-width="1.6" stroke-dasharray="10 3 2 3"/>
+
+  <!-- 2. 正向旋转的八芒创世神皇星冕轮 -->
+  <g class="em-spin120-cw">
+    <polygon points="60,2 71,41 118,60 71,79 60,118 49,79 2,60 49,41" fill="rgba(255,0,127,0.38)" stroke="url(#er7_supreme_grad)" stroke-width="2.4"/>
+    <polygon points="18,18 60,44 102,18 76,60 102,102 60,76 18,102 44,60" fill="rgba(255,215,0,0.28)" stroke="#ffd700" stroke-width="1.6"/>
+    <circle cx="60" cy="60" r="47" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <circle cx="60" cy="4" r="3.6" fill="#ffffff"/>
+    <circle cx="60" cy="116" r="3.6" fill="#ffd700"/>
+    <circle cx="4" cy="60" r="3.6" fill="#00f2fe"/>
+    <circle cx="116" cy="60" r="3.6" fill="#ff007f"/>
+  </g>
+  <!-- 3. 逆向旋转的双重三维倾斜宇宙星寰光环 -->
+  <g class="em-spin120-ccw">
+    <ellipse cx="60" cy="60" rx="52" ry="18" transform="rotate(-28 60 60)" fill="none" stroke="url(#er7_ring_magenta)" stroke-width="2.6"/>
+    <ellipse cx="60" cy="60" rx="52" ry="18" transform="rotate(28 60 60)" fill="none" stroke="#00f2fe" stroke-width="2.2"/>
+    <polygon points="26,26 94,26 94,94 26,94" fill="none" stroke="#ffd700" stroke-width="1.5"/>
+    <polygon points="60,13 107,60 60,107 13,60" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+  </g>
+
+  <!-- 4. 顶部至高星寰神皇圣冠 -->
+  <polygon points="44,21 49,9 60,17 71,9 76,21 72,25 48,25" fill="url(#er7_supreme_grad)" stroke="#ffffff" stroke-width="1.1"/>
+  <circle cx="60" cy="5" r="2.8" fill="#ffffff" class="em-breath"/>
+
+  <!-- 5. 中央万法归宗·白金奇点神瞳核心 -->
+  <circle cx="60" cy="60" r="21" fill="#090d16" stroke="url(#er7_supreme_grad)" stroke-width="3"/>
+  <circle cx="60" cy="60" r="14.5" fill="url(#er7_singularity_eye)" stroke="#ffffff" stroke-width="1.6" class="em-breath"/>
+  <polygon points="60,48 64,56 72,60 64,64 60,72 56,64 48,60 56,56" fill="#ffffff"/>
+  <circle cx="60" cy="60" r="3.4" fill="#ff007f"/>
+
+  <!-- 6. 四角流转创世星辉粒子 -->
+  <circle cx="20" cy="20" r="2.8" fill="#ffd700" class="em-float"/>
+  <circle cx="100" cy="20" r="2.8" fill="#00f2fe" class="em-float"/>
+  <circle cx="20" cy="100" r="2.8" fill="#ff007f" class="em-float"/>
+  <circle cx="100" cy="100" r="2.8" fill="#ffffff" class="em-float"/>
+</svg>`;
+
+EpicRankArt.small[7] = EpicRankArt.big[7].replace('class="hero-big-svg"', 'class="rank-svg"');
+BigEmblems.rank[7] = EpicRankArt.big[7];
+if (typeof EmblemCraft !== "undefined") EmblemCraft.rank[7] = EpicRankArt.small[7];
+
+// 立刻刷新演武大厅荣耀展示台与顶部全息徽章以渲染全套8大排位至高图标
+if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) {
+  BigEmblems.renderHomeShowcase();
+}
+if (typeof Game !== "undefined" && Game.syncTopBar) {
+  Game.syncTopBar();
+}
+</script>
+<script>
+const EpicPeakArt = { big: {}, small: {} };
+
+EpicPeakArt.big["寄世蜉蝣"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep1_dew_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#f1f5f9" stop-opacity="0.9"/>
+      <stop offset="45%" stop-color="#94a3b8" stop-opacity="0.42"/>
+      <stop offset="80%" stop-color="#334155" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep1_wing_upper" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="45%" stop-color="#cbd5e1" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#64748b" stop-opacity="0.25"/>
+    </linearGradient>
+    <linearGradient id="ep1_wing_lower" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#475569" stop-opacity="0.45"/>
+      <stop offset="55%" stop-color="#94a3b8" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#e2e8f0" stop-opacity="0.9"/>
+    </linearGradient>
+    <radialGradient id="ep1_heart_pearl" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="50%" stop-color="#e2e8f0"/>
+      <stop offset="85%" stop-color="#64748b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 沧海朝露光晕与双向星轨法环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep1_dew_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="52" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-dasharray="6 4" opacity="0.75" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#64748b" stroke-width="0.9" stroke-dasharray="3 5" opacity="0.6" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右对称蜉蝣前翼（薄如蝉翼的双层渐变脉络） -->
+  <path d="M56 54 C36 16 6 20 12 48 C16 64 38 66 56 60 Z" fill="url(#ep1_wing_upper)" stroke="#ffffff" stroke-width="1.5"/>
+  <path d="M64 54 C84 16 114 20 108 48 C104 64 82 66 64 60 Z" fill="url(#ep1_wing_upper)" stroke="#ffffff" stroke-width="1.5"/>
+  <path d="M52 52 C34 26 16 30 20 48" fill="none" stroke="#ffffff" stroke-width="0.9" opacity="0.7"/>
+  <path d="M68 52 C86 26 104 30 100 48" fill="none" stroke="#ffffff" stroke-width="0.9" opacity="0.7"/>
+  <!-- 3. 左右对称蜉蝣后翼与翅尖星纹 -->
+  <path d="M56 62 C34 64 14 78 24 94 C34 106 50 86 58 68 Z" fill="url(#ep1_wing_lower)" stroke="#cbd5e1" stroke-width="1.3"/>
+  <path d="M64 62 C86 64 106 78 96 94 C86 106 70 86 62 68 Z" fill="url(#ep1_wing_lower)" stroke="#cbd5e1" stroke-width="1.3"/>
+  <circle cx="26" cy="42" r="3" fill="#ffffff" opacity="0.75"/>
+  <circle cx="94" cy="42" r="3" fill="#ffffff" opacity="0.75"/>
+  <circle cx="30" cy="84" r="2.2" fill="#e2e8f0" opacity="0.7"/>
+  <circle cx="90" cy="84" r="2.2" fill="#e2e8f0" opacity="0.7"/>
+
+  <!-- 4. 蜉蝣灵躯、一对飘逸触须与双尾丝 -->
+  <path d="M57 38 Q48 22 40 20" fill="none" stroke="#e2e8f0" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M63 38 Q72 22 80 20" fill="none" stroke="#e2e8f0" stroke-width="1.4" stroke-linecap="round"/>
+  <circle cx="40" cy="20" r="2" fill="#ffffff"/>
+  <circle cx="80" cy="20" r="2" fill="#ffffff"/>
+  <ellipse cx="60" cy="60" rx="4.5" ry="23" fill="#0f172a" stroke="#ffffff" stroke-width="1.6"/>
+  <path d="M58 83 Q50 100 44 108" fill="none" stroke="#94a3b8" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M62 83 Q70 100 76 108" fill="none" stroke="#94a3b8" stroke-width="1.3" stroke-linecap="round"/>
+
+  <!-- 5. 蝶身中央朝露神珠与沧海波纹 -->
+  <circle cx="60" cy="56" r="8" fill="url(#ep1_heart_pearl)" stroke="#ffffff" stroke-width="1.6" class="em-breath"/>
+  <circle cx="60" cy="56" r="3" fill="#ffffff"/>
+  <path d="M24 106 Q42 101 60 106 T96 106" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linecap="round" opacity="0.65"/>
+  <path d="M36 112 Q48 109 60 112 T84 112" fill="none" stroke="#94a3b8" stroke-width="1.1" stroke-linecap="round" opacity="0.5"/>
+</svg>`;
+
+EpicPeakArt.small["寄世蜉蝣"] = EpicPeakArt.big["寄世蜉蝣"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["寄世蜉蝣"] = EpicPeakArt.big["寄世蜉蝣"];
+</script>
+<script>
+EpicPeakArt.big["烟水微茫"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep2_mist_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#ccfbf1" stop-opacity="0.9"/>
+      <stop offset="45%" stop-color="#2dd4bf" stop-opacity="0.45"/>
+      <stop offset="80%" stop-color="#0f766e" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep2_jade_rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#99f6e4"/>
+      <stop offset="70%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="ep2_mountain_grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5eead4" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#042f2e" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="ep2_water_wave" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0d9488" stop-opacity="0.2"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0.2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 烟水天青呼吸光晕与双旋云水星环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep2_mist_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="52" fill="none" stroke="#5eead4" stroke-width="1.2" stroke-dasharray="8 4" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#99f6e4" stroke-width="0.9" stroke-dasharray="3 5" opacity="0.7" class="em-spin120-ccw"/>
+
+  <!-- 2. 烟水结界圆镜与三重远山叠嶂剪影 -->
+  <circle cx="60" cy="60" r="41" fill="rgba(4,47,46,0.88)" stroke="url(#ep2_jade_rim)" stroke-width="2.4"/>
+  <path d="M22 68 L40 42 L54 58 L72 34 L98 68 Z" fill="url(#ep2_mountain_grad)" stroke="#99f6e4" stroke-width="1.2"/>
+  <path d="M28 68 L48 48 L64 62 L82 46 L94 68 Z" fill="rgba(13,148,136,0.55)"/>
+  <!-- 3. 天幕烟雨清月与微茫星辉 -->
+  <circle cx="38" cy="32" r="6.5" fill="#f0fdfa" stroke="#2dd4bf" stroke-width="1.3" class="em-breath"/>
+  <polygon points="84,24 86,29 91,31 86,33 84,38 82,33 77,31 82,29" fill="#ffffff" class="em-float"/>
+
+  <!-- 4. 烟波江上乌篷扁舟与船头碧玉渔灯 -->
+  <path d="M36 66 Q60 76 84 66 L76 73 Q60 79 44 73 Z" fill="#ffffff" stroke="#0d9488" stroke-width="1.4"/>
+  <path d="M48 67 Q58 57 68 67 Z" fill="#2dd4bf" stroke="#ffffff" stroke-width="1.1"/>
+  <line x1="74" y1="67" x2="82" y2="54" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round"/>
+  <circle cx="82" cy="54" r="3.4" fill="#fef08a" stroke="#2dd4bf" stroke-width="1" class="em-breath"/>
+  <circle cx="82" cy="54" r="1.5" fill="#ffffff"/>
+
+  <!-- 5. 五重烟水微茫江面涟漪波涛 -->
+  <path d="M16 78 Q38 73 60 78 T104 78" fill="none" stroke="url(#ep2_water_wave)" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M22 85 Q41 81 60 85 T98 85" fill="none" stroke="#99f6e4" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+  <path d="M28 92 Q44 88 60 92 T92 92" fill="none" stroke="#5eead4" stroke-width="1.7" stroke-linecap="round" opacity="0.75"/>
+  <path d="M36 99 Q48 96 60 99 T84 99" fill="none" stroke="#2dd4bf" stroke-width="1.4" stroke-linecap="round" opacity="0.6"/>
+  <circle cx="60" cy="107" r="3" fill="#99f6e4" stroke="#ffffff" stroke-width="1"/>
+</svg>`;
+
+EpicPeakArt.small["烟水微茫"] = EpicPeakArt.big["烟水微茫"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["烟水微茫"] = EpicPeakArt.big["烟水微茫"];
+
+// 同步接管全游戏巅峰小图标渲染器，确保大厅大图标与顶部栏/悬浮窗小图标完全一致
+if (typeof EmblemCraft !== "undefined" && typeof EmblemCraft.getPeakSVG === "function") {
+  const _origGetPeakSVG = EmblemCraft.getPeakSVG.bind(EmblemCraft);
+  EmblemCraft.getPeakSVG = function(peakTitle) {
+    for (const k of Object.keys(EpicPeakArt.small)) {
+      if (String(peakTitle || "").includes(k)) return EpicPeakArt.small[k];
+    }
+    return _origGetPeakSVG(peakTitle);
+  };
+}
+if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+</script>
+<script>
+EpicPeakArt.big["朔风吹夜"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep3_wind_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.92"/>
+      <stop offset="45%" stop-color="#38bdf8" stop-opacity="0.45"/>
+      <stop offset="80%" stop-color="#0c4a6e" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep3_blade_steel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#bae6fd"/>
+      <stop offset="70%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#082f49"/>
+    </linearGradient>
+    <linearGradient id="ep3_gale_arc" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.15"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#7dd3fc" stop-opacity="0.15"/>
+    </linearGradient>
+    <radialGradient id="ep3_frost_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#e0f2fe"/>
+      <stop offset="85%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#0369a1"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 凛冬极夜光晕与双旋朔风星环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep3_wind_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="53" fill="none" stroke="#38bdf8" stroke-width="1.3" stroke-dasharray="10 4 2 4"/>
+    <path d="M12 42 Q60 12 108 42" fill="none" stroke="url(#ep3_gale_arc)" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M12 78 Q60 108 108 78" fill="none" stroke="url(#ep3_gale_arc)" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#bae6fd" stroke-width="0.9" stroke-dasharray="3 5" opacity="0.7" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右呼啸的霜风流云翼刃 -->
+  <path d="M6 48 Q28 32 46 52 L38 66 Q18 62 6 48 Z" fill="rgba(56,189,248,0.28)" stroke="#7dd3fc" stroke-width="1.4"/>
+  <path d="M114 48 Q92 32 74 52 L82 66 Q102 62 114 48 Z" fill="rgba(56,189,248,0.28)" stroke="#7dd3fc" stroke-width="1.4"/>
+  <!-- 3. 寒夜新月斩痕光弧 -->
+  <path d="M24 30 A44 44 0 0 1 96 90" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/>
+  <path d="M96 30 A44 44 0 0 0 24 90" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" opacity="0.75"/>
+
+  <!-- 4. 中央贯穿天地的寒夜孤刃神剑 -->
+  <polygon points="60,6 68,26 65,84 55,84 52,26" fill="url(#ep3_blade_steel)" stroke="#ffffff" stroke-width="1.8"/>
+  <line x1="60" y1="10" x2="60" y2="84" stroke="#ffffff" stroke-width="1.2"/>
+  <polygon points="38,84 82,84 76,90 44,90" fill="#38bdf8" stroke="#ffffff" stroke-width="1.2"/>
+  <rect x="57" y="90" width="6" height="16" rx="2" fill="#0f172a" stroke="#7dd3fc" stroke-width="1.2"/>
+  <circle cx="60" cy="110" r="3.5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/>
+
+  <!-- 5. 剑脊中央霜风神核与四角飞雪晶簇 -->
+  <polygon points="60,42 72,56 60,70 48,56" fill="url(#ep3_frost_core)" stroke="#ffffff" stroke-width="1.5" class="em-breath"/>
+  <circle cx="60" cy="56" r="3.2" fill="#ffffff"/>
+  <polygon points="24,22 26,27 31,29 26,31 24,36 22,31 17,29 22,27" fill="#ffffff" class="em-float"/>
+  <polygon points="96,22 98,27 103,29 98,31 96,36 94,31 89,29 94,27" fill="#ffffff" class="em-float"/>
+  <circle cx="22" cy="88" r="2.4" fill="#bae6fd"/>
+  <circle cx="98" cy="88" r="2.4" fill="#bae6fd"/>
+</svg>`;
+
+EpicPeakArt.small["朔风吹夜"] = EpicPeakArt.big["朔风吹夜"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["朔风吹夜"] = EpicPeakArt.big["朔风吹夜"];
+</script>
+<script>
+EpicPeakArt.big["孤舟独钓"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep4_snow_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.94"/>
+      <stop offset="45%" stop-color="#7dd3fc" stop-opacity="0.45"/>
+      <stop offset="80%" stop-color="#1e40af" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep4_ice_rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="38%" stop-color="#bae6fd"/>
+      <stop offset="72%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="ep4_river_night" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <linearGradient id="ep4_snow_peak" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.25"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 寒江雪夜呼吸光晕与六出飞雪旋转刻度环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep4_snow_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="53" fill="none" stroke="#bae6fd" stroke-width="1.3" stroke-dasharray="8 4"/>
+    <circle cx="60" cy="7" r="2.6" fill="#ffffff"/>
+    <circle cx="60" cy="113" r="2.6" fill="#7dd3fc"/>
+    <circle cx="7" cy="60" r="2.6" fill="#ffffff"/>
+    <circle cx="113" cy="60" r="2.6" fill="#7dd3fc"/>
+  </g>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#60a5fa" stroke-width="0.9" stroke-dasharray="3 5" opacity="0.7" class="em-spin120-ccw"/>
+
+  <!-- 2. 寒江圆镜结界与远方皑皑雪峰剪影 -->
+  <circle cx="60" cy="60" r="41" fill="url(#ep4_river_night)" stroke="url(#ep4_ice_rim)" stroke-width="2.5"/>
+  <polygon points="24,72 44,44 58,62 76,38 96,72" fill="url(#ep4_snow_peak)" stroke="#ffffff" stroke-width="1"/>
+  <!-- 3. 天幕清冷孤月与飘落六出雪花 -->
+  <circle cx="36" cy="30" r="6" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.2" class="em-breath"/>
+  <polygon points="82,22 84,27 89,29 84,31 82,36 80,31 75,29 80,27" fill="#ffffff" class="em-float"/>
+  <circle cx="64" cy="24" r="1.8" fill="#e0f2fe" class="em-float"/>
+  <circle cx="28" cy="46" r="1.6" fill="#ffffff"/>
+
+  <!-- 4. 寒江一叶孤舟与蓑笠垂钓翁剪影 -->
+  <path d="M32 72 Q60 82 88 72 L80 79 Q60 85 40 79 Z" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+  <!-- 蓑笠翁斗笠与披风 -->
+  <polygon points="46,56 54,48 62,56" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/>
+  <path d="M48 56 Q54 66 60 72 L46 72 Z" fill="#bae6fd" stroke="#ffffff" stroke-width="1"/>
+  <!-- 翠竹钓竿与垂入寒江的银色钓丝 -->
+  <path d="M56 62 Q72 48 86 44" fill="none" stroke="#ffd700" stroke-width="1.6" stroke-linecap="round"/>
+  <line x1="86" y1="44" x2="86" y2="86" stroke="#ffffff" stroke-width="1" stroke-dasharray="2 2"/>
+  <circle cx="86" cy="86" r="2.2" fill="#00f2fe" class="em-breath"/>
+
+  <!-- 5. 四重寒江江面静谧涟漪波纹 -->
+  <path d="M18 82 Q39 78 60 82 T102 82" fill="none" stroke="#e0f2fe" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M24 89 Q42 86 60 89 T96 89" fill="none" stroke="#7dd3fc" stroke-width="1.8" stroke-linecap="round" opacity="0.85"/>
+  <path d="M32 95 Q46 92 60 95 T88 95" fill="none" stroke="#60a5fa" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
+  <circle cx="60" cy="107" r="3" fill="#ffffff" stroke="#38bdf8" stroke-width="1.2"/>
+</svg>`;
+
+EpicPeakArt.small["孤舟独钓"] = EpicPeakArt.big["孤舟独钓"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["孤舟独钓"] = EpicPeakArt.big["孤舟独钓"];
+if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+</script>
+<script>
+EpicPeakArt.big["北冥沧溟"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep5_ocean_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.94"/>
+      <stop offset="42%" stop-color="#0284c7" stop-opacity="0.52"/>
+      <stop offset="78%" stop-color="#1e1b4b" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep5_wing_azure" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#38bdf8"/>
+      <stop offset="75%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <linearGradient id="ep5_wave_surge" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="50%" stop-color="#00f2fe"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="ep5_abyss_pearl" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#7dd3fc"/>
+      <stop offset="85%" stop-color="#0369a1"/>
+      <stop offset="100%" stop-color="#082f49"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 北冥深海灵气光晕与双层怒涛星轨 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep5_ocean_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="53" fill="none" stroke="#00f2fe" stroke-width="1.3" stroke-dasharray="9 3 2 3" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="47" fill="none" stroke="#38bdf8" stroke-width="1" stroke-dasharray="4 5" opacity="0.7" class="em-spin120-ccw"/>
+
+  <!-- 2. 垂天之云：左右展开的三重鲲鹏巨翼 -->
+  <path d="M2 28 Q28 16 46 44 L36 62 Q14 52 2 28 Z" fill="url(#ep5_wing_azure)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M118 28 Q92 16 74 44 L84 62 Q106 52 118 28 Z" fill="url(#ep5_wing_azure)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M8 50 Q30 40 46 58 L38 72 Q18 66 8 50 Z" fill="rgba(56,189,248,0.45)" stroke="#7dd3fc" stroke-width="1.2"/>
+  <path d="M112 50 Q90 40 74 58 L82 72 Q102 66 112 50 Z" fill="rgba(56,189,248,0.45)" stroke="#7dd3fc" stroke-width="1.2"/>
+  <!-- 3. 沧溟深海圆镜结界与跃海巨鲲流线剪影 -->
+  <circle cx="60" cy="60" r="39" fill="#082f49" stroke="url(#ep5_wave_surge)" stroke-width="2.4"/>
+  <path d="M32 54 C40 28 74 26 88 48 C78 44 66 46 58 54 L66 64 L48 62 Z" fill="url(#ep5_wing_azure)" stroke="#ffffff" stroke-width="1.4"/>
+  <circle cx="76" cy="41" r="2.2" fill="#ffffff"/>
+
+  <!-- 4. 三叠怒海沧溟白头巨浪与水龙卷 -->
+  <path d="M18 72 Q36 58 54 72 T90 72 Q98 66 104 72" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M22 81 Q41 69 60 81 T98 81" fill="none" stroke="#00f2fe" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M28 90 Q44 80 60 90 T92 90" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round"/>
+
+  <!-- 5. 沧溟海眼明珠神核与浪花星沫 -->
+  <circle cx="60" cy="64" r="10.5" fill="url(#ep5_abyss_pearl)" stroke="#ffffff" stroke-width="1.8" class="em-breath"/>
+  <circle cx="60" cy="64" r="4.2" fill="#ffffff"/>
+  <circle cx="24" cy="22" r="2.6" fill="#00f2fe" class="em-float"/>
+  <circle cx="96" cy="22" r="2.6" fill="#00f2fe" class="em-float"/>
+  <circle cx="60" cy="108" r="3.2" fill="#7dd3fc" stroke="#ffffff" stroke-width="1"/>
+</svg>`;
+
+EpicPeakArt.small["北冥沧溟"] = EpicPeakArt.big["北冥沧溟"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["北冥沧溟"] = EpicPeakArt.big["北冥沧溟"];
+</script>
+<script>
+EpicPeakArt.big["星汉西流"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep6_river_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#f5f3ff" stop-opacity="0.94"/>
+      <stop offset="42%" stop-color="#8b5cf6" stop-opacity="0.52"/>
+      <stop offset="78%" stop-color="#312e81" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep6_milky_stream" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00f2fe"/>
+      <stop offset="35%" stop-color="#a78bfa"/>
+      <stop offset="70%" stop-color="#f472b6"/>
+      <stop offset="100%" stop-color="#fde047"/>
+    </linearGradient>
+    <linearGradient id="ep6_star_gold" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="50%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+    <radialGradient id="ep6_polaris_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#ddd6fe"/>
+      <stop offset="85%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#2e1065"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 星汉西流深空光晕与外层二十八宿刻度环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep6_river_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="53" fill="none" stroke="#c4b5fd" stroke-width="1.3" stroke-dasharray="10 3 2 3" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="47" fill="none" stroke="#00f2fe" stroke-width="0.9" stroke-dasharray="4 5" opacity="0.7" class="em-spin120-ccw"/>
+
+  <!-- 2. 倾斜西流的双道璀璨星汉天河丝带 -->
+  <path d="M12 24 C38 18 46 54 60 60 C74 66 82 102 108 96" fill="none" stroke="url(#ep6_milky_stream)" stroke-width="7.5" stroke-linecap="round" opacity="0.65"/>
+  <path d="M12 24 C38 18 46 54 60 60 C74 66 82 102 108 96" fill="none" stroke="#ffffff" stroke-width="2" stroke-dasharray="6 4" stroke-linecap="round"/>
+  <path d="M22 14 C48 12 54 46 66 54 C78 62 88 94 112 86" fill="none" stroke="#fde047" stroke-width="1.6" stroke-dasharray="3 5" opacity="0.8"/>
+  <!-- 3. 逆向旋转的星象八角天球结界 -->
+  <g class="em-spin120-ccw">
+    <polygon points="60,16 74,46 104,60 74,74 60,104 46,74 16,60 46,46" fill="rgba(139,92,246,0.28)" stroke="#ddd6fe" stroke-width="1.5"/>
+    <polygon points="30,30 90,30 90,90 30,90" fill="none" stroke="#00f2fe" stroke-width="1.1" stroke-dasharray="5 3"/>
+  </g>
+
+  <!-- 4. 天河交汇处八芒星神芒与紫金天枢星核 -->
+  <polygon points="60,26 65,53 92,60 65,67 60,94 55,67 28,60 55,53" fill="url(#ep6_star_gold)" stroke="#ffffff" stroke-width="1.2" class="em-breath"/>
+  <circle cx="60" cy="60" r="14" fill="url(#ep6_polaris_core)" stroke="#ffffff" stroke-width="2.2"/>
+  <circle cx="60" cy="60" r="5.5" fill="#ffffff"/>
+
+  <!-- 5. 沿星汉河道西流的璀璨星辰群 -->
+  <polygon points="22,22 24,27 29,29 24,31 22,36 20,31 15,29 20,27" fill="#00f2fe" class="em-float"/>
+  <polygon points="98,84 100,89 105,91 100,93 98,98 96,93 91,91 96,89" fill="#fde047" class="em-float"/>
+  <circle cx="38" cy="36" r="2.8" fill="#ffffff"/>
+  <circle cx="82" cy="84" r="2.8" fill="#f472b6"/>
+  <circle cx="88" cy="24" r="2.4" fill="#c4b5fd"/>
+  <circle cx="32" cy="96" r="2.4" fill="#00f2fe"/>
+</svg>`;
+
+EpicPeakArt.small["星汉西流"] = EpicPeakArt.big["星汉西流"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["星汉西流"] = EpicPeakArt.big["星汉西流"];
+if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+</script>
+<script>
+EpicPeakArt.big["御风凌虚"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep7_wind_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#ecfdf5" stop-opacity="0.94"/>
+      <stop offset="42%" stop-color="#10b981" stop-opacity="0.52"/>
+      <stop offset="78%" stop-color="#065f46" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep7_qingluan_wing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#6ee7b7"/>
+      <stop offset="72%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="ep7_cyclone_arc" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.2"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#00f2fe" stop-opacity="0.25"/>
+    </linearGradient>
+    <radialGradient id="ep7_wind_eye" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#d1fae5"/>
+      <stop offset="85%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#022c22"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 九天凌虚灵风光晕与双层旋转气旋轨道 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep7_wind_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="53" fill="none" stroke="#6ee7b7" stroke-width="1.3" stroke-dasharray="10 3 2 3"/>
+    <path d="M10 44 A52 52 0 0 1 110 44" fill="none" stroke="url(#ep7_cyclone_arc)" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M10 76 A52 52 0 0 0 110 76" fill="none" stroke="url(#ep7_cyclone_arc)" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#a7f3d0" stroke-width="0.9" stroke-dasharray="4 5" opacity="0.7" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右展开的三重九天青鸾神羽飞翼 -->
+  <path d="M2 24 Q28 12 46 42 L36 60 Q14 50 2 24 Z" fill="url(#ep7_qingluan_wing)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M118 24 Q92 12 74 42 L84 60 Q106 50 118 24 Z" fill="url(#ep7_qingluan_wing)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M8 48 Q30 38 46 56 L38 72 Q18 66 8 48 Z" fill="rgba(110,231,183,0.42)" stroke="#a7f3d0" stroke-width="1.2"/>
+  <path d="M112 48 Q90 38 74 56 L82 72 Q102 66 112 48 Z" fill="rgba(110,231,183,0.42)" stroke="#a7f3d0" stroke-width="1.2"/>
+  <!-- 3. 逆向旋转的凌虚八角风轮法阵 -->
+  <g class="em-spin120-ccw">
+    <polygon points="60,14 73,47 106,60 73,73 60,106 47,73 14,60 47,47" fill="rgba(16,185,129,0.26)" stroke="#d1fae5" stroke-width="1.5"/>
+    <circle cx="60" cy="60" r="32" fill="none" stroke="#00f2fe" stroke-width="1.2" stroke-dasharray="6 4"/>
+  </g>
+
+  <!-- 4. 扶摇直上九万里：三道御风流云丝带 -->
+  <path d="M26 78 Q44 64 60 74 T94 66" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M30 88 Q46 76 60 84 T90 78" fill="none" stroke="#6ee7b7" stroke-width="1.8" stroke-linecap="round"/>
+
+  <!-- 5. 中央双环凌虚风眼与翡翠神珠 -->
+  <circle cx="60" cy="56" r="16" fill="url(#ep7_wind_eye)" stroke="#ffffff" stroke-width="2.2" class="em-breath"/>
+  <circle cx="60" cy="56" r="10.5" fill="none" stroke="#a7f3d0" stroke-width="1.3" stroke-dasharray="4 2"/>
+  <circle cx="60" cy="56" r="5.2" fill="#ffffff"/>
+
+  <!-- 6. 底部青鸾尾翎与四方灵风星屑 -->
+  <polygon points="52,92 60,84 68,92 60,114" fill="url(#ep7_qingluan_wing)" stroke="#ffffff" stroke-width="1.1"/>
+  <circle cx="24" cy="20" r="2.6" fill="#a7f3d0" class="em-float"/>
+  <circle cx="96" cy="20" r="2.6" fill="#a7f3d0" class="em-float"/>
+  <circle cx="26" cy="96" r="2.2" fill="#00f2fe"/>
+  <circle cx="94" cy="96" r="2.2" fill="#00f2fe"/>
+</svg>`;
+
+EpicPeakArt.small["御风凌虚"] = EpicPeakArt.big["御风凌虚"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["御风凌虚"] = EpicPeakArt.big["御风凌虚"];
+</script>
+<script>
+EpicPeakArt.big["剑气纵横"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep8_sword_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#fef3c7" stop-opacity="0.95"/>
+      <stop offset="42%" stop-color="#f59e0b" stop-opacity="0.54"/>
+      <stop offset="78%" stop-color="#991b1b" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep8_blade_gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#fef08a"/>
+      <stop offset="70%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="ep8_slash_red" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#dc2626"/>
+      <stop offset="50%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="ep8_sword_heart" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#fef08a"/>
+      <stop offset="85%" stop-color="#ea580c"/>
+      <stop offset="100%" stop-color="#7c2d12"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 剑气纵横冲霄光晕与外层剑意结界 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep8_sword_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="54" fill="none" stroke="#ffd700" stroke-width="1.3" stroke-dasharray="10 3 2 3"/>
+
+  <!-- 2. 正向疾旋的八柄护体灵剑大阵 -->
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="47" fill="none" stroke="#fb923c" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <polygon points="60,2 63,16 57,16" fill="#ffffff"/>
+    <polygon points="60,118 63,104 57,104" fill="#ffd700"/>
+    <polygon points="2,60 16,57 16,63" fill="#ffffff"/>
+    <polygon points="118,60 104,57 104,63" fill="#ffd700"/>
+    <polygon points="18,18 30,25 25,30" fill="#fb923c"/>
+    <polygon points="102,18 90,25 95,30" fill="#fb923c"/>
+    <polygon points="18,102 30,95 25,90" fill="#fb923c"/>
+    <polygon points="102,102 90,95 95,90" fill="#fb923c"/>
+  </g>
+  <!-- 3. 纵横交错的X形赤金交叉巨剑与横扫剑气波 -->
+  <line x1="20" y1="20" x2="100" y2="100" stroke="url(#ep8_slash_red)" stroke-width="5" stroke-linecap="round"/>
+  <line x1="100" y1="20" x2="20" y2="100" stroke="url(#ep8_slash_red)" stroke-width="5" stroke-linecap="round"/>
+  <path d="M12 60 Q60 46 108 60 Q60 74 12 60 Z" fill="rgba(255,215,0,0.28)" stroke="#ffffff" stroke-width="1.3"/>
+
+  <!-- 4. 中央擎天主宰神剑（双刃剑锋、黄金翅形护手、剑柄与剑穗） -->
+  <polygon points="60,6 68,26 65,86 55,86 52,26" fill="url(#ep8_blade_gold)" stroke="#ffffff" stroke-width="1.8"/>
+  <line x1="60" y1="10" x2="60" y2="86" stroke="#ffffff" stroke-width="1.3"/>
+  <polygon points="34,86 86,86 78,93 42,93" fill="#dc2626" stroke="#ffd700" stroke-width="1.4"/>
+  <rect x="57" y="93" width="6" height="15" rx="2" fill="#0f172a" stroke="#ffd700" stroke-width="1.3"/>
+  <circle cx="60" cy="112" r="3.8" fill="#ffd700" stroke="#ffffff" stroke-width="1.1"/>
+
+  <!-- 5. 剑阵中心八角赤金剑心神核 -->
+  <polygon points="60,42 74,56 60,70 46,56" fill="url(#ep8_sword_heart)" stroke="#ffffff" stroke-width="1.8" class="em-breath"/>
+  <circle cx="60" cy="56" r="4" fill="#ffffff"/>
+</svg>`;
+
+EpicPeakArt.small["剑气纵横"] = EpicPeakArt.big["剑气纵横"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["剑气纵横"] = EpicPeakArt.big["剑气纵横"];
+if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+</script>
+<script>
+EpicPeakArt.big["星河倒悬"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep9_cosmos_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#faf5ff" stop-opacity="0.95"/>
+      <stop offset="42%" stop-color="#c084fc" stop-opacity="0.55"/>
+      <stop offset="78%" stop-color="#581c87" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep9_starfall_grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffd700"/>
+      <stop offset="45%" stop-color="#e879f9"/>
+      <stop offset="80%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="ep9_wing_violet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="40%" stop-color="#f0abfc"/>
+      <stop offset="80%" stop-color="#9333ea"/>
+      <stop offset="100%" stop-color="#3b0764"/>
+    </linearGradient>
+    <radialGradient id="ep9_zenith_star" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#fef08a"/>
+      <stop offset="85%" stop-color="#c026d3"/>
+      <stop offset="100%" stop-color="#4a044e"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 星河倒悬深空光晕与外层二十八宿双旋环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep9_cosmos_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="53" fill="none" stroke="#e879f9" stroke-width="1.3" stroke-dasharray="10 3 2 3" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="47" fill="none" stroke="#ffd700" stroke-width="1" stroke-dasharray="4 5" opacity="0.75" class="em-spin120-ccw"/>
+
+  <!-- 2. 倒悬托天之势：左右上扬的紫金星翼 -->
+  <path d="M6 84 Q24 96 44 68 L36 52 Q16 62 6 84 Z" fill="url(#ep9_wing_violet)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M114 84 Q96 96 76 68 L84 52 Q104 62 114 84 Z" fill="url(#ep9_wing_violet)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M14 62 Q30 70 44 54 L38 42 Q22 48 14 62 Z" fill="rgba(232,121,249,0.38)" stroke="#f0abfc" stroke-width="1.1"/>
+  <path d="M106 62 Q90 70 76 54 L82 42 Q98 48 106 62 Z" fill="rgba(232,121,249,0.38)" stroke="#f0abfc" stroke-width="1.1"/>
+  <!-- 3. 倒悬天河结界与五道倾泻而下的璀璨星瀑光束 -->
+  <path d="M26 22 Q60 36 94 22" fill="none" stroke="#ffd700" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M36 26 Q42 64 28 98" fill="none" stroke="url(#ep9_starfall_grad)" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M48 28 Q52 66 44 104" fill="none" stroke="url(#ep9_starfall_grad)" stroke-width="3.2" stroke-linecap="round"/>
+  <line x1="60" y1="28" x2="60" y2="108" stroke="#ffffff" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M72 28 Q68 66 76 104" fill="none" stroke="url(#ep9_starfall_grad)" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M84 26 Q78 64 92 98" fill="none" stroke="url(#ep9_starfall_grad)" stroke-width="2.6" stroke-linecap="round"/>
+
+  <!-- 4. 星瀑中央八芒倒悬天枢神星 -->
+  <polygon points="60,34 65,55 86,60 65,65 60,86 55,65 34,60 55,55" fill="url(#ep9_zenith_star)" stroke="#ffffff" stroke-width="1.6" class="em-breath"/>
+  <circle cx="60" cy="60" r="8" fill="#ffffff"/>
+  <circle cx="60" cy="60" r="3.5" fill="#c026d3"/>
+
+  <!-- 5. 飞溅的银河星瀑水花星辰 -->
+  <polygon points="60,6 62,11 67,13 62,15 60,20 58,15 53,13 58,11" fill="#ffd700" class="em-float"/>
+  <circle cx="34" cy="104" r="2.6" fill="#00f2fe" class="em-float"/>
+  <circle cx="86" cy="104" r="2.6" fill="#00f2fe" class="em-float"/>
+  <circle cx="60" cy="113" r="3.2" fill="#ffffff"/>
+</svg>`;
+
+EpicPeakArt.small["星河倒悬"] = EpicPeakArt.big["星河倒悬"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["星河倒悬"] = EpicPeakArt.big["星河倒悬"];
+</script>
+<script>
+EpicPeakArt.big["乾坤逆转"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep10_taiji_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#fff1f2" stop-opacity="0.95"/>
+      <stop offset="42%" stop-color="#fb7185" stop-opacity="0.54"/>
+      <stop offset="78%" stop-color="#881337" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep10_yang_gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#fef08a"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="ep10_yin_crimson" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="50%" stop-color="#9f1239"/>
+      <stop offset="100%" stop-color="#ff007f"/>
+    </linearGradient>
+    <linearGradient id="ep10_compass_rim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffd700"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ff007f"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 乾坤逆转混沌光晕与外层时空经纬环 -->
+  <circle cx="60" cy="60" r="57" fill="url(#ep10_taiji_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="54" fill="none" stroke="url(#ep10_compass_rim)" stroke-width="1.4" stroke-dasharray="10 3 2 3"/>
+
+  <!-- 2. 正向旋转的先天八卦乾坤星盘与八方卦象刻度 -->
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="47" fill="none" stroke="#ffd700" stroke-width="1.6" stroke-dasharray="8 4"/>
+    <polygon points="24,24 96,24 96,96 24,96" fill="none" stroke="#fb7185" stroke-width="1.3"/>
+    <polygon points="60,10 110,60 60,110 10,60" fill="none" stroke="#fef08a" stroke-width="1.3"/>
+    <circle cx="60" cy="7" r="3" fill="#ffd700"/>
+    <circle cx="60" cy="113" r="3" fill="#ff007f"/>
+    <circle cx="7" cy="60" r="3" fill="#ffffff"/>
+    <circle cx="113" cy="60" r="3" fill="#ffd700"/>
+  </g>
+  <!-- 3. 逆向疾旋的阴阳两仪乾坤太极双鱼主体 -->
+  <g class="em-spin120-ccw">
+    <circle cx="60" cy="60" r="31" fill="url(#ep10_yin_crimson)" stroke="url(#ep10_compass_rim)" stroke-width="2.4"/>
+    <!-- 阳鱼（金白流光半圆与鱼首） -->
+    <path d="M60 29 A31 31 0 0 1 60 91 A15.5 15.5 0 0 1 60 60 A15.5 15.5 0 0 0 60 29 Z" fill="url(#ep10_yang_gold)"/>
+    <!-- 阴中阳眼 & 阳中阴眼 -->
+    <circle cx="60" cy="44.5" r="4.8" fill="#881337" stroke="#ffffff" stroke-width="1.2"/>
+    <circle cx="60" cy="75.5" r="4.8" fill="#ffffff" stroke="#ffd700" stroke-width="1.2"/>
+  </g>
+
+  <!-- 4. 乾坤逆转双向时空回旋矢 -->
+  <path d="M16 34 A48 48 0 0 1 86 16" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  <polygon points="86,16 77,13 80,21" fill="#ffffff"/>
+  <path d="M104 86 A48 48 0 0 1 34 104" fill="none" stroke="#ffd700" stroke-width="2" stroke-linecap="round"/>
+  <polygon points="34,104 43,107 40,99" fill="#ffd700"/>
+
+  <!-- 5. 四角悬浮混沌星芒 -->
+  <circle cx="20" cy="20" r="2.4" fill="#ffd700" class="em-float"/>
+  <circle cx="100" cy="100" r="2.4" fill="#ff007f" class="em-float"/>
+</svg>`;
+
+EpicPeakArt.small["乾坤逆转"] = EpicPeakArt.big["乾坤逆转"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["乾坤逆转"] = EpicPeakArt.big["乾坤逆转"];
+if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+</script>
+<script>
+EpicPeakArt.big["永恒不朽"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep11_immortal_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="38%" stop-color="#ffd700" stop-opacity="0.62"/>
+      <stop offset="75%" stop-color="#d97706" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep11_eternal_gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="30%" stop-color="#fef08a"/>
+      <stop offset="68%" stop-color="#ffd700"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="ep11_seraph_wing" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#fde047"/>
+    </linearGradient>
+    <radialGradient id="ep11_phoenix_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#fef9c3"/>
+      <stop offset="85%" stop-color="#eab308"/>
+      <stop offset="100%" stop-color="#713f12"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 永恒不朽圣金光晕与外层不朽神符刻度环 -->
+  <circle cx="60" cy="60" r="58" fill="url(#ep11_immortal_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="54" fill="none" stroke="url(#ep11_eternal_gold)" stroke-width="1.5" stroke-dasharray="10 3 2 3" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="48" fill="none" stroke="#ffffff" stroke-width="1" stroke-dasharray="5 4" opacity="0.8" class="em-spin120-ccw"/>
+
+  <!-- 2. 六翼炽天使左右展开的三重不朽黄金圣翼 -->
+  <path d="M2 24 Q26 12 44 42 L34 58 Q12 48 2 24 Z" fill="url(#ep11_seraph_wing)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M118 24 Q94 12 76 42 L86 58 Q108 48 118 24 Z" fill="url(#ep11_seraph_wing)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M6 48 Q28 38 44 56 L36 72 Q16 66 6 48 Z" fill="url(#ep11_eternal_gold)" stroke="#ffffff" stroke-width="1.2"/>
+  <path d="M114 48 Q92 38 76 56 L84 72 Q104 66 114 48 Z" fill="url(#ep11_eternal_gold)" stroke="#ffffff" stroke-width="1.2"/>
+  <path d="M14 70 Q32 62 45 74 L39 87 Q22 82 14 70 Z" fill="rgba(255,215,0,0.48)" stroke="#fef08a" stroke-width="1.1"/>
+  <path d="M106 70 Q88 62 75 74 L81 87 Q98 82 106 70 Z" fill="rgba(255,215,0,0.48)" stroke="#fef08a" stroke-width="1.1"/>
+  <!-- 3. 顶部五尖不朽圣金王冠 -->
+  <polygon points="40,18 46,7 54,15 60,5 66,15 74,7 80,18 75,23 45,23" fill="url(#ep11_eternal_gold)" stroke="#ffffff" stroke-width="1.1"/>
+  <circle cx="60" cy="2.5" r="2.2" fill="#ffffff" class="em-breath"/>
+
+  <!-- 4. 中央永恒时空双锥圣杯（象征超越时间轮回的不朽） -->
+  <polygon points="36,26 84,26 60,60" fill="rgba(254,240,138,0.35)" stroke="url(#ep11_eternal_gold)" stroke-width="2.4"/>
+  <polygon points="36,94 84,94 60,60" fill="rgba(245,158,11,0.45)" stroke="url(#ep11_eternal_gold)" stroke-width="2.4"/>
+  <rect x="32" y="22" width="56" height="5" rx="2.5" fill="url(#ep11_eternal_gold)" stroke="#ffffff" stroke-width="1"/>
+  <rect x="32" y="93" width="56" height="5" rx="2.5" fill="url(#ep11_eternal_gold)" stroke="#ffffff" stroke-width="1"/>
+
+  <!-- 5. 交汇处横向无限(∞)永恒符文与炽白不朽神核 -->
+  <path d="M40 60 C40 50 54 50 60 60 C66 70 80 70 80 60 C80 50 66 50 60 60 C54 70 40 70 40 60 Z" fill="none" stroke="#ffffff" stroke-width="2.6"/>
+  <circle cx="60" cy="60" r="11" fill="url(#ep11_phoenix_core)" stroke="#ffffff" stroke-width="1.8" class="em-breath"/>
+  <circle cx="60" cy="60" r="4.5" fill="#ffffff"/>
+
+  <!-- 6. 底部不朽金辉垂坠与四方圣光星芒 -->
+  <polygon points="52,98 68,98 60,115" fill="url(#ep11_eternal_gold)" stroke="#ffffff" stroke-width="1"/>
+  <circle cx="24" cy="16" r="2.6" fill="#ffffff" class="em-float"/>
+  <circle cx="96" cy="16" r="2.6" fill="#ffffff" class="em-float"/>
+</svg>`;
+
+EpicPeakArt.small["永恒不朽"] = EpicPeakArt.big["永恒不朽"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["永恒不朽"] = EpicPeakArt.big["永恒不朽"];
+</script>
+<script>
+EpicPeakArt.big["万古独尊"] = `
+<svg class="hero-big-svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="ep12_supreme_aura" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="30%" stop-color="#ffd700" stop-opacity="0.68"/>
+      <stop offset="60%" stop-color="#ff007f" stop-opacity="0.42"/>
+      <stop offset="85%" stop-color="#00f2fe" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="ep12_rainbow_gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff007f"/>
+      <stop offset="28%" stop-color="#ffd700"/>
+      <stop offset="56%" stop-color="#00ff88"/>
+      <stop offset="82%" stop-color="#00f2fe"/>
+      <stop offset="100%" stop-color="#be2edd"/>
+    </linearGradient>
+    <linearGradient id="ep12_imperial_wing" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff007f"/>
+      <stop offset="50%" stop-color="#ffd700"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="ep12_god_eye" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="40%" stop-color="#fef08a"/>
+      <stop offset="75%" stop-color="#ff007f"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 万古独尊至高创世光晕与外层诸天帝皇经纬环 -->
+  <circle cx="60" cy="60" r="59" fill="url(#ep12_supreme_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="56" fill="none" stroke="url(#ep12_rainbow_gold)" stroke-width="1.8" stroke-dasharray="10 3 2 3"/>
+
+  <!-- 2. 正向旋转的十二芒万古帝皇神芒星轮与伴星 -->
+  <g class="em-spin120-cw">
+    <polygon points="60,1 69,37 104,16 82,47 119,60 82,73 104,104 69,83 60,119 51,83 16,104 38,73 1,60 38,47 16,16 51,37" fill="rgba(255,215,0,0.32)" stroke="url(#ep12_rainbow_gold)" stroke-width="1.8"/>
+    <circle cx="60" cy="60" r="48" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <circle cx="60" cy="3" r="3.6" fill="#ffffff"/>
+    <circle cx="60" cy="117" r="3.6" fill="#ffd700"/>
+    <circle cx="3" cy="60" r="3.6" fill="#00f2fe"/>
+    <circle cx="117" cy="60" r="3.6" fill="#ff007f"/>
+  </g>
+  <!-- 3. 逆向旋转的双重三维倾斜创世星寰轨道 -->
+  <g class="em-spin120-ccw">
+    <ellipse cx="60" cy="60" rx="53" ry="17" transform="rotate(-30 60 60)" fill="none" stroke="url(#ep12_imperial_wing)" stroke-width="2.6"/>
+    <ellipse cx="60" cy="60" rx="53" ry="17" transform="rotate(30 60 60)" fill="none" stroke="#00f2fe" stroke-width="2.2"/>
+    <polygon points="26,26 94,26 94,94 26,94" fill="none" stroke="#ffd700" stroke-width="1.5"/>
+    <polygon points="60,13 107,60 60,107 13,60" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+  </g>
+
+  <!-- 4. 悬浮于顶端的七尖至高创世帝皇圣冠 -->
+  <polygon points="38,20 44,8 52,16 60,4 68,16 76,8 82,20 77,25 43,25" fill="url(#ep12_rainbow_gold)" stroke="#ffffff" stroke-width="1.2"/>
+  <circle cx="60" cy="2" r="2.8" fill="#ffffff" class="em-breath"/>
+
+  <!-- 5. 中央万古独尊·白金混沌奇点神瞳主核 -->
+  <circle cx="60" cy="60" r="22" fill="#050811" stroke="url(#ep12_rainbow_gold)" stroke-width="3.2"/>
+  <circle cx="60" cy="60" r="15.5" fill="url(#ep12_god_eye)" stroke="#ffffff" stroke-width="1.8" class="em-breath"/>
+  <polygon points="60,46 64,56 74,60 64,64 60,74 56,64 46,60 56,56" fill="#ffffff"/>
+  <circle cx="60" cy="60" r="3.8" fill="#00f2fe"/>
+
+  <!-- 6. 四角流转至高创世星辉 -->
+  <circle cx="18" cy="18" r="2.8" fill="#ffd700" class="em-float"/>
+  <circle cx="102" cy="18" r="2.8" fill="#00f2fe" class="em-float"/>
+  <circle cx="18" cy="102" r="2.8" fill="#ff007f" class="em-float"/>
+  <circle cx="102" cy="102" r="2.8" fill="#ffffff" class="em-float"/>
+</svg>`;
+
+EpicPeakArt.small["万古独尊"] = EpicPeakArt.big["万古独尊"].replace('class="hero-big-svg"', 'class="peak-svg"');
+BigEmblems.peak["万古独尊"] = EpicPeakArt.big["万古独尊"];
+
+// 立即全局刷新演武大厅荣耀展示台、顶部栏与所有悬浮徽章
+if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) {
+  BigEmblems.renderHomeShowcase();
+}
+if (typeof Game !== "undefined" && Game.syncTopBar) {
+  Game.syncTopBar();
+}
+</script>
+<script>
+const EpicProfArt = { svg: {} };
+
+EpicProfArt.svg[0] = `
+<svg class="prof-svg" style="width:28px;height:28px;overflow:visible;" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="epr0_mist_aura" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#f8fafc" stop-opacity="0.88"/>
+      <stop offset="48%" stop-color="#94a3b8" stop-opacity="0.38"/>
+      <stop offset="82%" stop-color="#334155" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="epr0_stone_slab" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="50%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="epr0_silver_blade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+    <radialGradient id="epr0_seal_gem" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#e2e8f0"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 月下霜尘呼吸光晕与沉睡封印星轨环 -->
+  <circle cx="60" cy="60" r="56" fill="url(#epr0_mist_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="51" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="6 5" opacity="0.7" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="45" fill="none" stroke="#cbd5e1" stroke-width="0.9" stroke-dasharray="2 6" opacity="0.55"/>
+
+  <!-- 2. 左右对称古碑石刻护翼与流云铭文 -->
+  <polygon points="14,50 34,34 38,54 34,88 14,72 20,60" fill="rgba(148,163,184,0.22)" stroke="#94a3b8" stroke-width="1.4"/>
+  <polygon points="106,50 86,34 82,54 86,88 106,72 100,60" fill="rgba(148,163,184,0.22)" stroke="#94a3b8" stroke-width="1.4"/>
+  <line x1="16" y1="60" x2="36" y2="60" stroke="#e2e8f0" stroke-width="1" opacity="0.6"/>
+  <line x1="104" y1="60" x2="84" y2="60" stroke="#e2e8f0" stroke-width="1" opacity="0.6"/>
+  <!-- 3. 中央六角镇魔古石碑轮廓 -->
+  <polygon points="42,16 78,16 90,34 90,88 74,106 46,106 30,88 30,34" fill="url(#epr0_stone_slab)" stroke="#cbd5e1" stroke-width="2.2"/>
+  <polygon points="46,22 74,22 84,36 84,84 71,100 49,100 36,84 36,36" fill="none" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3"/>
+
+  <!-- 4. 竖插古碑之中的未醒重剑（宽刃剑身、玄铁护手、剑柄与剑首） -->
+  <polygon points="60,8 68,26 65,86 55,86 52,26" fill="url(#epr0_silver_blade)" stroke="#ffffff" stroke-width="1.5"/>
+  <line x1="60" y1="12" x2="60" y2="86" stroke="#475569" stroke-width="1.1"/>
+  <polygon points="36,86 84,86 78,92 42,92" fill="#94a3b8" stroke="#ffffff" stroke-width="1.2"/>
+  <rect x="57" y="92" width="6" height="14" rx="2" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.1"/>
+  <circle cx="60" cy="110" r="3.4" fill="#e2e8f0"/>
+
+  <!-- 5. 交叉封印锁链与中央沉睡月白晶核 -->
+  <line x1="34" y1="42" x2="86" y2="76" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.75"/>
+  <line x1="86" y1="42" x2="34" y2="76" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.75"/>
+  <polygon points="60,44 71,58 60,72 49,58" fill="url(#epr0_seal_gem)" stroke="#ffffff" stroke-width="1.6"/>
+  <circle cx="60" cy="58" r="3" fill="#334155"/>
+
+  <!-- 6. 静谧微尘星点 -->
+  <circle cx="24" cy="24" r="2.2" fill="#e2e8f0" opacity="0.7"/>
+  <circle cx="96" cy="24" r="2.2" fill="#e2e8f0" opacity="0.7"/>
+  <circle cx="24" cy="96" r="2" fill="#94a3b8"/>
+  <circle cx="96" cy="96" r="2" fill="#94a3b8"/>
+</svg>`;
+</script>
+<script>
+EpicProfArt.svg[1] = `
+<svg class="prof-svg" style="width:28px;height:28px;overflow:visible;" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="epr1_spark_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#ecfdf5" stop-opacity="0.94"/>
+      <stop offset="45%" stop-color="#2ecc71" stop-opacity="0.48"/>
+      <stop offset="80%" stop-color="#065f46" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="epr1_jade_blade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#a7f3d0"/>
+      <stop offset="70%" stop-color="#2ecc71"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="epr1_wing_emerald" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="55%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="epr1_ember_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#d1fae5"/>
+      <stop offset="85%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#064e3b"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 翡翠星火呼吸光晕与双层旋转星火轨道 -->
+  <circle cx="60" cy="60" r="57" fill="url(#epr1_spark_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="52" fill="none" stroke="#34d399" stroke-width="1.3" stroke-dasharray="8 3" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#a7f3d0" stroke-width="0.9" stroke-dasharray="3 5" opacity="0.75" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右舒展的翡翠星火双翼 -->
+  <path d="M8 44 Q28 28 46 50 L38 66 Q18 60 8 44 Z" fill="url(#epr1_wing_emerald)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M112 44 Q92 28 74 50 L82 66 Q102 60 112 44 Z" fill="url(#epr1_wing_emerald)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M16 64 Q32 54 46 68 L40 78 Q24 74 16 64 Z" fill="rgba(52,211,153,0.42)" stroke="#6ee7b7" stroke-width="1.1"/>
+  <path d="M104 64 Q88 54 74 68 L80 78 Q96 74 104 64 Z" fill="rgba(52,211,153,0.42)" stroke="#6ee7b7" stroke-width="1.1"/>
+  <!-- 3. 破封苏醒的翡翠神兵主刃 -->
+  <polygon points="60,5 68,26 65,86 55,86 52,26" fill="url(#epr1_jade_blade)" stroke="#ffffff" stroke-width="1.8"/>
+  <line x1="60" y1="9" x2="60" y2="86" stroke="#ffffff" stroke-width="1.2"/>
+  <polygon points="34,86 86,86 78,93 42,93" fill="#10b981" stroke="#ffffff" stroke-width="1.3"/>
+  <rect x="57" y="93" width="6" height="14" rx="2" fill="#064e3b" stroke="#6ee7b7" stroke-width="1.2"/>
+  <circle cx="60" cy="111" r="3.6" fill="#d1fae5" stroke="#10b981" stroke-width="1.2"/>
+
+  <!-- 4. 剑身中央四芒星火初燃神核 -->
+  <polygon points="60,34 65,51 82,56 65,61 60,78 55,61 38,56 55,51" fill="url(#epr1_ember_core)" stroke="#ffffff" stroke-width="1.5" class="em-breath"/>
+  <circle cx="60" cy="56" r="4.5" fill="#ffffff"/>
+
+  <!-- 5. 升腾飞舞的翠绿星火粒子 -->
+  <polygon points="24,20 26,25 31,27 26,29 24,34 22,29 17,27 22,25" fill="#a7f3d0" class="em-float"/>
+  <polygon points="96,20 98,25 103,27 98,29 96,34 94,29 89,27 94,25" fill="#a7f3d0" class="em-float"/>
+  <circle cx="22" cy="88" r="2.6" fill="#2ecc71" class="em-breath"/>
+  <circle cx="98" cy="88" r="2.6" fill="#2ecc71" class="em-breath"/>
+</svg>`;
+
+if (typeof ProficiencySystem !== "undefined") {
+  ProficiencySystem.getSVG = function(lv) {
+    const idx = Math.max(0, Math.min(6, Number(lv) || 0));
+    return EpicProfArt.svg[idx] || EpicProfArt.svg[0];
+  };
+}
+</script>
+<script>
+EpicProfArt.svg[2] = `
+<svg class="prof-svg" style="width:28px;height:28px;overflow:visible;" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="epr2_azure_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#00f2fe" stop-opacity="0.5"/>
+      <stop offset="80%" stop-color="#0284c7" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="epr2_crystal_blade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#7dd3fc"/>
+      <stop offset="70%" stop-color="#00f2fe"/>
+      <stop offset="100%" stop-color="#0369a1"/>
+    </linearGradient>
+    <linearGradient id="epr2_wing_ice" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="55%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="epr2_prism_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#bae6fd"/>
+      <stop offset="85%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#0c4a6e"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 天青琉璃呼吸光晕与双层旋转剑阵星轨 -->
+  <circle cx="60" cy="60" r="57" fill="url(#epr2_azure_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="53" fill="none" stroke="#00f2fe" stroke-width="1.3" stroke-dasharray="9 3 2 3" class="em-spin120-cw"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#bae6fd" stroke-width="1" stroke-dasharray="4 5" opacity="0.75" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右舒展的琉璃晶体双翼 -->
+  <polygon points="4,42 28,22 44,48 34,66 12,60" fill="url(#epr2_wing_ice)" stroke="#ffffff" stroke-width="1.4"/>
+  <polygon points="116,42 92,22 76,48 86,66 108,60" fill="url(#epr2_wing_ice)" stroke="#ffffff" stroke-width="1.4"/>
+  <polygon points="12,66 32,56 44,70 36,82 20,76" fill="rgba(0,242,254,0.38)" stroke="#7dd3fc" stroke-width="1.1"/>
+  <polygon points="108,66 88,56 76,70 84,82 100,76" fill="rgba(0,242,254,0.38)" stroke="#7dd3fc" stroke-width="1.1"/>
+  <!-- 3. 交叉护法琉璃双子刃 -->
+  <line x1="24" y1="24" x2="96" y2="96" stroke="#38bdf8" stroke-width="3.6" stroke-linecap="round"/>
+  <line x1="96" y1="24" x2="24" y2="96" stroke="#38bdf8" stroke-width="3.6" stroke-linecap="round"/>
+
+  <!-- 4. 中央擎天琉璃神剑主刃与双翅护手 -->
+  <polygon points="60,4 69,26 65,86 55,86 51,26" fill="url(#epr2_crystal_blade)" stroke="#ffffff" stroke-width="1.8"/>
+  <line x1="60" y1="8" x2="60" y2="86" stroke="#ffffff" stroke-width="1.3"/>
+  <polygon points="32,86 88,86 79,93 41,93" fill="#0284c7" stroke="#ffffff" stroke-width="1.4"/>
+  <rect x="57" y="93" width="6" height="14" rx="2" fill="#082f49" stroke="#00f2fe" stroke-width="1.2"/>
+  <circle cx="60" cy="111" r="3.8" fill="#e0f2fe" stroke="#00f2fe" stroke-width="1.2"/>
+
+  <!-- 5. 剑心八面天青棱晶与纯白核心 -->
+  <polygon points="60,36 76,56 60,76 44,56" fill="url(#epr2_prism_core)" stroke="#ffffff" stroke-width="1.8" class="em-breath"/>
+  <circle cx="60" cy="56" r="4.8" fill="#ffffff"/>
+
+  <!-- 6. 四角悬浮寒冰星芒 -->
+  <polygon points="22,18 24,23 29,25 24,27 22,32 20,27 15,25 20,23" fill="#ffffff" class="em-float"/>
+  <polygon points="98,18 100,23 105,25 100,27 98,32 96,27 91,25 96,23" fill="#ffffff" class="em-float"/>
+</svg>`;
+</script>
+<script>
+EpicProfArt.svg[3] = `
+<svg class="prof-svg" style="width:28px;height:28px;overflow:visible;" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="epr3_violet_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#faf5ff" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#be2edd" stop-opacity="0.52"/>
+      <stop offset="80%" stop-color="#581c87" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="epr3_amethyst_blade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#f0abfc"/>
+      <stop offset="70%" stop-color="#c026d3"/>
+      <stop offset="100%" stop-color="#4a044e"/>
+    </linearGradient>
+    <linearGradient id="epr3_flow_ribbon" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#a855f7"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e879f9"/>
+    </linearGradient>
+    <radialGradient id="epr3_nebula_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#f5d0fe"/>
+      <stop offset="85%" stop-color="#9333ea"/>
+      <stop offset="100%" stop-color="#3b0764"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 幻紫星云呼吸光晕与双层旋转行云轨道 -->
+  <circle cx="60" cy="60" r="57" fill="url(#epr3_violet_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="53" fill="none" stroke="#e879f9" stroke-width="1.4" stroke-dasharray="10 3 2 3"/>
+    <ellipse cx="60" cy="60" rx="52" ry="18" transform="rotate(-25 60 60)" fill="none" stroke="url(#epr3_flow_ribbon)" stroke-width="2.2"/>
+  </g>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#f0abfc" stroke-width="1" stroke-dasharray="4 5" opacity="0.75" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右飘逸的行云流水幻紫神翼 -->
+  <path d="M4 38 Q26 22 44 48 L36 64 Q16 56 4 38 Z" fill="url(#epr3_amethyst_blade)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M116 38 Q94 22 76 48 L84 64 Q104 56 116 38 Z" fill="url(#epr3_amethyst_blade)" stroke="#ffffff" stroke-width="1.4"/>
+  <!-- 3. 缠绕剑身的双道行云流水灵气丝带 -->
+  <path d="M16 74 Q42 52 60 66 T104 54" fill="none" stroke="url(#epr3_flow_ribbon)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M20 84 Q44 64 60 76 T100 66" fill="none" stroke="#e879f9" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- 4. 中央紫极流云神剑主刃与黄金护手 -->
+  <polygon points="60,4 69,26 65,86 55,86 51,26" fill="url(#epr3_amethyst_blade)" stroke="#ffffff" stroke-width="1.8"/>
+  <line x1="60" y1="8" x2="60" y2="86" stroke="#ffffff" stroke-width="1.3"/>
+  <polygon points="32,86 88,86 79,93 41,93" fill="#9333ea" stroke="#ffd700" stroke-width="1.3"/>
+  <rect x="57" y="93" width="6" height="14" rx="2" fill="#2e1065" stroke="#f0abfc" stroke-width="1.2"/>
+  <circle cx="60" cy="111" r="3.8" fill="#f5d0fe" stroke="#be2edd" stroke-width="1.2"/>
+
+  <!-- 5. 剑心八芒紫极星云神核与四角星芒 -->
+  <polygon points="60,34 66,51 83,56 66,61 60,78 54,61 37,56 54,51" fill="url(#epr3_nebula_core)" stroke="#ffffff" stroke-width="1.6" class="em-breath"/>
+  <circle cx="60" cy="56" r="4.8" fill="#ffffff"/>
+  <circle cx="22" cy="20" r="2.6" fill="#f0abfc" class="em-float"/>
+  <circle cx="98" cy="20" r="2.6" fill="#f0abfc" class="em-float"/>
+</svg>`;
+</script>
+<script>
+EpicProfArt.svg[4] = `
+<svg class="prof-svg" style="width:28px;height:28px;overflow:visible;" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="epr4_crimson_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#fff1f2" stop-opacity="0.95"/>
+      <stop offset="42%" stop-color="#ff4757" stop-opacity="0.56"/>
+      <stop offset="78%" stop-color="#991b1b" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="epr4_flame_blade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#fda4af"/>
+      <stop offset="70%" stop-color="#ff4757"/>
+      <stop offset="100%" stop-color="#7f1d1d"/>
+    </linearGradient>
+    <linearGradient id="epr4_storm_wing" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#b91c1c"/>
+      <stop offset="55%" stop-color="#ff4757"/>
+      <stop offset="100%" stop-color="#ffd700"/>
+    </linearGradient>
+    <radialGradient id="epr4_fury_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#fecdd3"/>
+      <stop offset="85%" stop-color="#e11d48"/>
+      <stop offset="100%" stop-color="#4c0519"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 疾风骤雨烈焰光晕与双层狂暴剑气星轨 -->
+  <circle cx="60" cy="60" r="57" fill="url(#epr4_crimson_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="53" fill="none" stroke="#ff4757" stroke-width="1.5" stroke-dasharray="10 3 2 3"/>
+    <polygon points="60,2 67,22 53,22" fill="#ffd700"/>
+    <polygon points="60,118 67,98 53,98" fill="#ff4757"/>
+    <polygon points="2,60 22,53 22,67" fill="#ffffff"/>
+    <polygon points="118,60 98,53 98,67" fill="#ffffff"/>
+  </g>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#fda4af" stroke-width="1" stroke-dasharray="4 5" opacity="0.75" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右狂舞的疾风赤炎飞翼 -->
+  <path d="M2 34 Q26 18 44 46 L36 64 Q14 54 2 34 Z" fill="url(#epr4_storm_wing)" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M118 34 Q94 18 76 46 L84 64 Q106 54 118 34 Z" fill="url(#epr4_storm_wing)" stroke="#ffffff" stroke-width="1.4"/>
+  <!-- 3. 逆旋八角烈焰剑轮结界 -->
+  <g class="em-spin120-ccw">
+    <polygon points="60,14 74,46 106,60 74,74 60,106 46,74 14,60 46,46" fill="rgba(255,71,87,0.32)" stroke="#ffd700" stroke-width="1.4"/>
+  </g>
+
+  <!-- 4. 中央擎天赤炎霸王神剑主刃与黄金护手 -->
+  <polygon points="60,4 69,26 65,86 55,86 51,26" fill="url(#epr4_flame_blade)" stroke="#ffffff" stroke-width="1.8"/>
+  <line x1="60" y1="8" x2="60" y2="86" stroke="#ffffff" stroke-width="1.3"/>
+  <polygon points="32,86 88,86 79,93 41,93" fill="#ffd700" stroke="#ffffff" stroke-width="1.3"/>
+  <rect x="57" y="93" width="6" height="14" rx="2" fill="#4c0519" stroke="#ffd700" stroke-width="1.2"/>
+  <circle cx="60" cy="111" r="3.8" fill="#ff4757" stroke="#ffd700" stroke-width="1.2"/>
+
+  <!-- 5. 剑心赤金神核与飞溅火星 -->
+  <circle cx="60" cy="56" r="13" fill="url(#epr4_fury_core)" stroke="#ffd700" stroke-width="1.8" class="em-breath"/>
+  <circle cx="60" cy="56" r="4.8" fill="#ffffff"/>
+  <circle cx="22" cy="18" r="2.6" fill="#ffd700" class="em-float"/>
+  <circle cx="98" cy="18" r="2.6" fill="#ffd700" class="em-float"/>
+</svg>`;
+</script>
+<script>
+EpicProfArt.svg[5] = `
+<svg class="prof-svg" style="width:28px;height:28px;overflow:visible;" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="epr5_moon_aura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="42%" stop-color="#e0f2fe" stop-opacity="0.58"/>
+      <stop offset="78%" stop-color="#38bdf8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="epr5_pure_silver" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#f1f5f9"/>
+      <stop offset="80%" stop-color="#bae6fd"/>
+      <stop offset="100%" stop-color="#60a5fa"/>
+    </linearGradient>
+    <linearGradient id="epr5_breeze_wing" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#93c5fd"/>
+      <stop offset="55%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e0f2fe"/>
+    </linearGradient>
+    <radialGradient id="epr5_lunar_pearl" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#e0f2fe"/>
+      <stop offset="90%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 月白风清圣洁光晕与双层旋转银月星轨 -->
+  <circle cx="60" cy="60" r="57" fill="url(#epr5_moon_aura)" class="em-breath"/>
+  <g class="em-spin120-cw">
+    <circle cx="60" cy="60" r="53" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-dasharray="10 3 2 3"/>
+    <circle cx="60" cy="7" r="3" fill="#ffffff"/>
+    <circle cx="60" cy="113" r="3" fill="#bae6fd"/>
+  </g>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#93c5fd" stroke-width="1.1" stroke-dasharray="4 5" opacity="0.85" class="em-spin120-ccw"/>
+
+  <!-- 2. 左右舒展的洁白月羽神翼 -->
+  <path d="M2 32 Q26 16 44 46 L36 64 Q14 54 2 32 Z" fill="url(#epr5_breeze_wing)" stroke="#60a5fa" stroke-width="1.3"/>
+  <path d="M118 32 Q94 16 76 46 L84 64 Q106 54 118 32 Z" fill="url(#epr5_breeze_wing)" stroke="#60a5fa" stroke-width="1.3"/>
+  <!-- 3. 弦月清风双弧银辉结界 -->
+  <path d="M36 22 A42 42 0 1 0 84 98 A34 34 0 1 1 36 22 Z" fill="rgba(255,255,255,0.45)" stroke="#ffffff" stroke-width="1.4"/>
+
+  <!-- 4. 中央月白风清仙剑主刃与银蓝护手 -->
+  <polygon points="60,4 69,26 65,86 55,86 51,26" fill="url(#epr5_pure_silver)" stroke="#60a5fa" stroke-width="1.6"/>
+  <line x1="60" y1="8" x2="60" y2="86" stroke="#ffffff" stroke-width="1.4"/>
+  <polygon points="32,86 88,86 79,93 41,93" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.3"/>
+  <rect x="57" y="93" width="6" height="14" rx="2" fill="#1e3a8a" stroke="#ffffff" stroke-width="1.2"/>
+  <circle cx="60" cy="111" r="3.8" fill="#ffffff" stroke="#60a5fa" stroke-width="1.2"/>
+
+  <!-- 5. 剑心太阴明珠与四方银星 -->
+  <circle cx="60" cy="56" r="12.5" fill="url(#epr5_lunar_pearl)" stroke="#ffffff" stroke-width="1.8" class="em-breath"/>
+  <circle cx="60" cy="56" r="4.8" fill="#ffffff"/>
+  <polygon points="22,18 24,23 29,25 24,27 22,32 20,27 15,25 20,23" fill="#ffffff" class="em-float"/>
+  <polygon points="98,18 100,23 105,25 100,27 98,32 96,27 91,25 96,23" fill="#ffffff" class="em-float"/>
+</svg>`;
+</script>
+<script>
+EpicProfArt.svg[6] = `
+<svg class="prof-svg" style="width:28px;height:28px;overflow:visible;" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="epr6_god_aura" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="32%" stop-color="#ffd700" stop-opacity="0.65"/>
+      <stop offset="65%" stop-color="#ff007f" stop-opacity="0.4"/>
+      <stop offset="88%" stop-color="#00f2fe" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </radialGradient>
+    <linearGradient id="epr6_rainbow_edge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff007f"/>
+      <stop offset="28%" stop-color="#ffd700"/>
+      <stop offset="56%" stop-color="#00ff88"/>
+      <stop offset="82%" stop-color="#00f2fe"/>
+      <stop offset="100%" stop-color="#be2edd"/>
+    </linearGradient>
+    <linearGradient id="epr6_sacred_blade" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#fef08a"/>
+      <stop offset="80%" stop-color="#ffd700"/>
+      <stop offset="100%" stop-color="#ff007f"/>
+    </linearGradient>
+    <radialGradient id="epr6_origin_core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#fef9c3"/>
+      <stop offset="80%" stop-color="#00f2fe"/>
+      <stop offset="100%" stop-color="#ff007f"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. 天衣无缝至高神辉光晕与外层创世经纬环 -->
+  <circle cx="60" cy="60" r="58.5" fill="url(#epr6_god_aura)" class="em-breath"/>
+  <circle cx="60" cy="60" r="55" fill="none" stroke="url(#epr6_rainbow_edge)" stroke-width="1.8" stroke-dasharray="10 3 2 3"/>
+
+  <!-- 2. 正向旋转的十二芒天衣无缝神兵星轮 -->
+  <g class="em-spin120-cw">
+    <polygon points="60,2 68,38 102,18 80,48 118,60 80,72 102,102 68,82 60,118 52,82 18,102 40,72 2,60 40,48 18,18 52,38" fill="rgba(255,215,0,0.32)" stroke="url(#epr6_rainbow_edge)" stroke-width="1.7"/>
+    <circle cx="60" cy="60" r="47" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="6 4"/>
+  </g>
+  <!-- 3. 逆向旋转的天圆地方完美结界（寓意无懈可击、天衣无缝） -->
+  <g class="em-spin120-ccw">
+    <polygon points="26,26 94,26 94,94 26,94" fill="none" stroke="#ffd700" stroke-width="1.5"/>
+    <polygon points="60,13 107,60 60,107 13,60" fill="none" stroke="#00f2fe" stroke-width="1.5"/>
+  </g>
+
+  <!-- 4. 中央天衣无缝·创世七彩神剑主刃与神皇护手 -->
+  <polygon points="60,3 70,26 65,86 55,86 50,26" fill="url(#epr6_sacred_blade)" stroke="#ffffff" stroke-width="1.9"/>
+  <line x1="60" y1="8" x2="60" y2="86" stroke="#ffffff" stroke-width="1.5"/>
+  <polygon points="30,86 90,86 80,94 40,94" fill="url(#epr6_rainbow_edge)" stroke="#ffffff" stroke-width="1.4"/>
+  <rect x="57" y="94" width="6" height="14" rx="2" fill="#090d16" stroke="#ffd700" stroke-width="1.3"/>
+  <circle cx="60" cy="112" r="4" fill="#ffffff" stroke="#ff007f" stroke-width="1.3"/>
+
+  <!-- 5. 剑心完美无瑕·七彩创世神核与四角星辉 -->
+  <circle cx="60" cy="56" r="14" fill="url(#epr6_origin_core)" stroke="#ffffff" stroke-width="2" class="em-breath"/>
+  <circle cx="60" cy="56" r="5.2" fill="#ffffff"/>
+  <circle cx="20" cy="20" r="2.6" fill="#ffd700" class="em-float"/>
+  <circle cx="100" cy="20" r="2.6" fill="#00f2fe" class="em-float"/>
+  <circle cx="20" cy="100" r="2.6" fill="#ff007f" class="em-float"/>
+  <circle cx="100" cy="100" r="2.6" fill="#00ff88" class="em-float"/>
+</svg>`;
+
+// 立即同步刷新全界面武器熟练度徽章
+if (typeof Game !== "undefined" && Game.syncTopBar) {
+  Game.syncTopBar();
+}
+</script>
 
 </body>
 </html>
