@@ -16472,6 +16472,41 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   修复 Creator 点击无反应：放行本机 PC 桌面端造物主身份（屏蔽手机/平板）+ 捕获直通打开
+   ========================================================================== */
+(function fixCreatorButtonClick() {
+  if (typeof CreatorConsole === "undefined") return;
+
+  CreatorConsole.hasPermission = function() {
+    // 严格屏蔽 iPad / iPhone / Android 移动和平板设备，放行你的 PC 桌面端浏览器
+    const ua = navigator.userAgent || "";
+    const isMobileOrPad = /iPad|iPhone|iPod|Android|Mobile/i.test(ua) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    return !isMobileOrPad;
+  };
+
+  CreatorConsole.mountButton();
+
+  // 使用捕获阶段最高优先级拦截【👑 Creator】点击，确保任何情况下点一下秒开后台
+  document.addEventListener("click", function(e) {
+    const btn = e.target.closest("#nav-btn-creator");
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+
+    if (!CreatorConsole.hasPermission()) {
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast("⛔ 仅限 PC 造物主设备使用！");
+      }
+      return;
+    }
+    CreatorConsole.open();
+  }, true);
+})();
+</script>
 
 </body>
 </html>
