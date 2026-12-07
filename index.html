@@ -20260,6 +20260,257 @@ window.addEventListener("DOMContentLoaded", () => {
   }, true);
 })();
 </script>
+<style>
+#screen-ge-ach-titles.ge-at-open {
+  display: flex !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 99995 !important;
+  background: radial-gradient(circle at 50% 25%, rgba(16, 26, 52, 0.99), rgba(4, 7, 15, 0.99)) !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  padding: 20px 16px !important;
+  overflow-y: auto !important;
+  backdrop-filter: blur(18px) !important;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   1. 全新独立重铸：【🏆 诸神殿堂 · 成就与荣耀称号系统】（彻底替代失效旧版）
+   ========================================================================== */
+const GodsAchTitleSystem = {
+  activeTab: "titles", // "titles" | "ach"
+
+  // 12 项核心荣耀成就列表（实时读取当前账号真实进度）
+  ACH_LIST: [
+    { id: "ga_first_login", title: "初临诸神纪元",   desc: "成功创建并登录诸神演武账号",       getVal: d => 1, target: 1, pts: 10, gold: 500 },
+    { id: "ga_rank_6",      title: "破晓晨曦行者",   desc: "排位段位达到【晨曦 I】（6★）",     getVal: d => d.rankStars || 0, target: 6, pts: 20, gold: 1000 },
+    { id: "ga_rank_27",     title: "琉璃净心剑客",   desc: "排位段位达到【琉璃 I】（27★）",    getVal: d => d.rankStars || 0, target: 27, pts: 40, gold: 2500 },
+    { id: "ga_rank_68",     title: "星河摆渡之人",   desc: "排位段位达到【银河 I】（68★）",    getVal: d => d.rankStars || 0, target: 68, pts: 80, gold: 6000 },
+    { id: "ga_rank_93",     title: "烈日曜阳圣冕",   desc: "排位晋升【曜阳 0★】解锁巅峰",     getVal: d => d.rankStars || 0, target: 93, pts: 120, gold: 10000 },
+    { id: "ga_rank_193",    title: "执掌宇宙星寰",   desc: "排位晋升【星寰 100★】至高段位",   getVal: d => d.rankStars || 0, target: 193, pts: 250, gold: 25000 },
+    { id: "ga_peak_1500",   title: "寒江独钓隐士",   desc: "巅峰对决积分达到 1500 分",          getVal: d => d.peakPoints || 0, target: 1500, pts: 60, gold: 5000 },
+    { id: "ga_peak_3500",   title: "剑气纵横天下",   desc: "巅峰对决积分达到 3500 分",          getVal: d => d.peakPoints || 0, target: 3500, pts: 150, gold: 15000 },
+    { id: "ga_peak_6000",   title: "万古独尊神皇",   desc: "巅峰对决登顶 6000 分至高境界",      getVal: d => d.peakPoints || 0, target: 6000, pts: 300, gold: 50000 },
+    { id: "ga_skin_3",      title: "初窥神兵华彩",   desc: "累计拥有 3 款武器专属涂装皮肤",     getVal: d => (d.ownedSkins || []).length, target: 3, pts: 30, gold: 1500 },
+    { id: "ga_skin_15",     title: "万象珍品收藏家", desc: "累计拥有 15 款武器专属涂装皮肤",    getVal: d => (d.ownedSkins || []).length, target: 15, pts: 100, gold: 8000 },
+    { id: "ga_credit_100",  title: "圣殿守信楷模",   desc: "信誉分保持 100 分满信誉状态",       getVal: d => d.creditScore ?? 100, target: 100, pts: 25, gold: 1200 }
+  ],
+
+  // 汇总当前账号拥有的全部称号（包含默认常驻称号 + 已解锁赛季限定特效称号 + 成就称号）
+  getAllAvailableTitles() {
+    const d = DeviceProfile?.data || {};
+    const baseSet = new Set(["初入演武场"]);
+    if (Array.isArray(d.unlockedTitles)) {
+      d.unlockedTitles.forEach(t => { if (t && t !== "undefined") baseSet.add(t); });
+    }
+    if ((d.rankStars || 0) >= 6) baseSet.add("破晓之翼");
+    if ((d.rankStars || 0) >= 43) baseSet.add("广寒月桂");
+    if ((d.rankStars || 0) >= 93) baseSet.add("曜阳圣冕");
+    if ((d.peakPoints || 0) >= 3000) baseSet.add("御风凌虚客");
+    if ((d.peakPoints || 0) >= 6000) baseSet.add("万古独尊");
+
+    // 同步回存档防止丢失
+    d.unlockedTitles = Array.from(baseSet);
+    return d.unlockedTitles;
+  },
+
+  // 一键佩戴称号（即时更新内存、存档、顶部栏与演武大厅）
+  equipTitle(titleName) {
+    if (!titleName || typeof DeviceProfile === "undefined" || !DeviceProfile.data) return;
+    const d = DeviceProfile.data;
+    d.title = titleName;
+    d.equippedTitle = titleName;
+    if (!Array.isArray(d.unlockedTitles)) d.unlockedTitles = [];
+    if (!d.unlockedTitles.includes(titleName)) d.unlockedTitles.push(titleName);
+    DeviceProfile.save();
+
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) BigEmblems.renderHomeShowcase();
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`👑 已成功佩戴称号【${titleName}】！`);
+    }
+    this.open();
+  },
+
+  // 一键领取成就奖励（即时增加成就点与金币，刷新顶部栏）
+  claimAch(achId) {
+    const item = this.ACH_LIST.find(a => a.id === achId);
+    if (!item || typeof DeviceProfile === "undefined" || !DeviceProfile.data) return;
+    const d = DeviceProfile.data;
+    if (!Array.isArray(d.claimedAch)) d.claimedAch = [];
+    if (d.claimedAch.includes(achId)) return Game.toast("✔ 该成就奖励已领取！");
+
+    const cur = item.getVal(d);
+    if (cur < item.target) return Game.toast("⛔ 尚未达成该成就条件！");
+
+    d.claimedAch.push(achId);
+    d.achPoints = (Number(d.achPoints) || 0) + item.pts;
+    d.points = d.achPoints;
+    d.score = d.achPoints;
+    d.gold = (Number(d.gold) || 0) + item.gold;
+    DeviceProfile.save();
+
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    try { AudioFX.play("win"); } catch (e) {}
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🎁 成就达成！获得 ✨ +${item.pts} 成就点 & 💰 +${item.gold} 金币！`);
+    }
+    this.open();
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 全新【🏆 成就与称号】全屏殿堂 UI 渲染与顶部导航栏完全接管（抹除失效旧页）
+   ========================================================================== */
+GodsAchTitleSystem.open = function() {
+  if (typeof MatchGuard !== "undefined" && MatchGuard.locked) {
+    return Game.toast("⛔ 对局进行中，无法查看成就与称号！");
+  }
+  if (typeof window.CloseAllCustomScreens === "function") {
+    window.CloseAllCustomScreens();
+  }
+
+  let screen = document.getElementById("screen-ge-ach-titles");
+  if (!screen) {
+    screen = document.createElement("section");
+    screen.id = "screen-ge-ach-titles";
+    document.body.appendChild(screen);
+  }
+
+  const d = DeviceProfile?.data || {};
+  const curEq = d.title || d.equippedTitle || "初入演武场";
+  const achPts = d.achPoints ?? d.points ?? 0;
+  const allTitles = this.getAllAvailableTitles();
+  const claimedSet = new Set(Array.isArray(d.claimedAch) ? d.claimedAch : []);
+  const isTitlesTab = this.activeTab === "titles";
+
+  const eqStyled = typeof window.FormatSeasonTitleHTML === "function"
+    ? window.FormatSeasonTitleHTML(curEq)
+    : `<b style="color:#ffd700;">【${curEq}】</b>`;
+
+  // 渲染【称号库】页签内容
+  const titlesHtml = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;">
+      ${allTitles.map(tName => {
+        const isEq = curEq === tName;
+        const tier = typeof window.GetSeasonTitleTier === "function" ? window.GetSeasonTitleTier(tName) : 0;
+        const styledName = typeof window.FormatSeasonTitleHTML === "function"
+          ? window.FormatSeasonTitleHTML(tName)
+          : `<b style="color:#ffd700;font-size:15px;">【${tName}】</b>`;
+        const tagLabel = tier === 3 ? "✨ 巅峰5000分 · 粒子流光"
+          : (tier === 2 ? "🌟 巅峰3000分 · 呼吸光晕"
+          : (tier === 1 ? "🌙 排位50星 · 银金尊贵" : "🏅 诸神演武典藏称号"));
+
+        return `
+          <div style="padding:14px 16px;border-radius:14px;background:rgba(12,18,34,0.94);border:1.5px solid ${isEq ? "#2ecc71" : (tier > 0 ? "#ffd700" : "rgba(0,242,254,0.3)")};display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+            <div>
+              <div style="font-size:11px;color:#94a3b8;">${tagLabel}</div>
+              <div style="font-size:17px;margin-top:6px;">${styledName}</div>
+            </div>
+            <button type="button" class="btn ${isEq ? "" : "btn-gold"}"
+              style="width:100%;padding:7px 12px;font-size:13px;font-weight:900;${isEq ? "border-color:#2ecc71;color:#2ecc71;background:rgba(46,204,113,0.15);" : ""}"
+              onclick="GodsAchTitleSystem.equipTitle('${tName.replace(/'/g, "\\'")}')">
+              ${isEq ? "✔ 当前佩戴中" : "👑 立即佩戴"}
+            </button>
+          </div>`;
+      }).join("")}
+    </div>`;
+
+  // 渲染【荣耀成就】页签内容
+  const achHtml = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(390px,1fr));gap:12px;">
+      ${this.ACH_LIST.map(a => {
+        const curVal = a.getVal(d);
+        const isDone = curVal >= a.target;
+        const isClaimed = claimedSet.has(a.id);
+        const pct = Math.min(100, Math.round((curVal / Math.max(1, a.target)) * 100));
+
+        const btnHtml = isClaimed
+          ? `<button type="button" class="btn" disabled style="opacity:0.55;min-width:100px;">✔ 已领取</button>`
+          : (isDone
+            ? `<button type="button" class="btn btn-gold" style="min-width:100px;font-weight:900;" onclick="GodsAchTitleSystem.claimAch('${a.id}')">🎁 领取奖励</button>`
+            : `<button type="button" class="btn" disabled style="opacity:0.5;min-width:100px;">${curVal} / ${a.target}</button>`);
+
+        return `
+          <div style="padding:14px 16px;border-radius:14px;background:rgba(12,18,34,0.94);border:1.5px solid ${isClaimed ? "#334155" : (isDone ? "#ffd700" : "rgba(0,242,254,0.28)")};display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+              <div>
+                <div style="font-size:15px;font-weight:900;color:#ffffff;">${a.title}</div>
+                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">${a.desc}</div>
+              </div>
+              ${btnHtml}
+            </div>
+            <div>
+              <div style="font-size:12px;color:#ffd700;margin-bottom:4px;">奖励：✨ +${a.pts} 成就点 &nbsp;|&nbsp; 💰 +${a.gold} 金币</div>
+              <div style="width:100%;height:6px;border-radius:999px;background:#050811;border:1px solid #334155;overflow:hidden;">
+                <div style="height:100%;width:${pct}%;background:${isDone ? "#2ecc71" : "#00f2fe"};"></div>
+              </div>
+            </div>
+          </div>`;
+      }).join("")}
+    </div>`;
+
+  screen.innerHTML = `
+    <div style="width:min(920px, 96vw);display:flex;flex-direction:column;gap:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid rgba(255,215,0,0.38);padding-bottom:12px;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <button type="button" class="btn btn-cyan" onclick="GodsAchTitleSystem.close()" style="padding:8px 16px;font-weight:900;">◀ 返回演武大厅</button>
+          <div>
+            <h2 style="color:#ffd700;font-size:22px;margin:0;">🏆 诸神殿堂 · 成就与荣耀称号</h2>
+            <div style="font-size:12.5px;color:#cbd5e1;margin-top:3px;">
+              当前佩戴：${eqStyled} &nbsp;|&nbsp; 累计成就点：<b style="color:#00f2fe;">✨ ${achPts} 分</b>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn ${isTitlesTab ? "btn-gold" : ""}" style="padding:8px 16px;font-weight:900;"
+            onclick="GodsAchTitleSystem.activeTab='titles';GodsAchTitleSystem.open()">👑 荣耀称号库 (${allTitles.length})</button>
+          <button type="button" class="btn ${!isTitlesTab ? "btn-cyan" : ""}" style="padding:8px 16px;font-weight:900;"
+            onclick="GodsAchTitleSystem.activeTab='ach';GodsAchTitleSystem.open()">🏅 成就里程碑 (${this.ACH_LIST.length})</button>
+        </div>
+      </div>
+
+      ${isTitlesTab ? titlesHtml : achHtml}
+    </div>`;
+
+  screen.style.display = "flex";
+  screen.classList.add("active", "ge-at-open");
+};
+
+GodsAchTitleSystem.close = function() {
+  const screen = document.getElementById("screen-ge-ach-titles");
+  if (screen) {
+    screen.classList.remove("active", "ge-at-open");
+    screen.style.display = "none";
+  }
+  if (typeof SeasonHoloCard !== "undefined") SeasonHoloCard.hide();
+};
+
+// 纳入全局关闭屏幕清单，并彻底接管顶部导航栏【🏆 成就与称号】按钮（抹除旧版入口）
+if (typeof window.CloseAllCustomScreens === "function") {
+  const _prevCloseAll = window.CloseAllCustomScreens;
+  window.CloseAllCustomScreens = function() {
+    _prevCloseAll();
+    GodsAchTitleSystem.close();
+  };
+}
+
+document.addEventListener("click", function(e) {
+  const navBtn = e.target.closest("#global-navbar .nav-btn");
+  if (!navBtn) return;
+  const txt = (navBtn.textContent || "").trim();
+  if (txt.includes("成就") || txt.includes("称号")) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    GodsAchTitleSystem.open();
+  }
+}, true);
+</script>
 
 </body>
 </html>
