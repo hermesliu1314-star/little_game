@@ -16529,6 +16529,58 @@ window.addEventListener("DOMContentLoaded", () => {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   Creator 独立专属全屏弹窗层（彻底脱离 #modal-universal，杜绝一片灰遮罩）
+   ========================================================================== */
+(function buildIndependentCreatorOverlay() {
+  if (typeof CreatorConsole === "undefined") return;
+
+  const _origCreatorOpen = CreatorConsole.open.bind(CreatorConsole);
+  CreatorConsole.open = function() {
+    // 1. 先清理任何卡死的旧版半透明黑遮罩
+    const oldModal = document.getElementById("modal-universal");
+    if (oldModal) {
+      oldModal.classList.remove("open");
+      oldModal.style.display = "none";
+      oldModal.style.pointerEvents = "none";
+    }
+
+    // 2. 先借用原方法生成调试台 HTML，然后立刻转移到独立专属弹窗中展示
+    _origCreatorOpen();
+    if (oldModal) {
+      oldModal.classList.remove("open");
+      oldModal.style.display = "none";
+    }
+
+    const srcBox = document.getElementById("modal-uni-box");
+    const htmlContent = srcBox ? srcBox.innerHTML : "";
+
+    let overlay = document.getElementById("ge-creator-overlay");
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "ge-creator-overlay";
+      overlay.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(4,7,15,0.88);backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;padding:18px;";
+      document.body.appendChild(overlay);
+    }
+
+    overlay.innerHTML = `
+      <div style="width:min(880px, 95vw);padding:20px;border-radius:16px;background:rgba(12,18,34,0.97);border:1.5px solid #ff007f;box-shadow:0 20px 60px rgba(0,0,0,0.9);">
+        ${htmlContent}
+      </div>`;
+    overlay.style.display = "flex";
+
+    // 将弹窗内的“✕ 关闭”按钮绑定到关闭此独立层
+    overlay.querySelectorAll("button").forEach(btn => {
+      if ((btn.textContent || "").includes("关闭")) {
+        btn.onclick = () => {
+          overlay.style.display = "none";
+        };
+      }
+    });
+  };
+})();
+</script>
 
 </body>
 </html>
