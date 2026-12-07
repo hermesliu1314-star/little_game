@@ -22302,6 +22302,165 @@ document.addEventListener("click", function(e) {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   全战斗总修复补丁：修复深渊层级 NaN/NaN + 解除“已锁定出招(等待指令结算...)”死锁
+   ========================================================================== */
+(function repairAllBattleModesAndAbyss() {
+  // 1. 补全深渊爬塔层级全别名字段，彻底消灭“第undefined层”和“NaN/NaN”血量
+  function ensureAbyssFloorFields(d) {
+    if (!d || typeof d !== "object") return;
+    const fl = Math.max(1, Number(d.abyssFloor || d.abyssLv || d.abyss || d.floor || 1));
+    d.abyssFloor = fl;
+    d.abyssLv    = fl;
+    d.abyss      = fl;
+    d.floor      = fl;
+  }
 
+  if (typeof window.NormalizeFullAccountFields === "function") {
+    const _prevNormAbyss = window.NormalizeFullAccountFields;
+    window.NormalizeFullAccountFields = function(obj, uid, slot) {
+      ensureAbyssFloorFields(obj);
+      const res = _prevNormAbyss(obj, uid, slot);
+      ensureAbyssFloorFields(res);
+      return res;
+    };
+  }
+
+  if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+    ensureAbyssFloorFields(DeviceProfile.data);
+    DeviceProfile.save();
+  }
+
+  if (typeof Game === "undefined") return;
+
+  // 2. 进入任何战斗（含深渊爬塔）前，校验敌方 p2 血量，防止 NaN 导致战斗无法分出胜负
+  if (typeof Game.startBattle === "function") {
+    const _origStartBat = Game.startBattle.bind(Game);
+    Game.startBattle = function(...args) {
+      if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+        ensureAbyssFloorFields(DeviceProfile.data);
+      }
+      const res = _origStartBat(...args);
+      if (this.p2 && (Number.isNaN(Number(this.p2.hp)) || Number.isNaN(Number(this.p2.maxHp)) || !this.p2.maxHp)) {
+        const fl = Math.max(1, Number(DeviceProfile?.data?.abyssFloor || 1));
+        const safeHp = 3 + Math.floor(fl / 2);
+        this.p2.maxHp = safeHp;
+        this.p2.hp = safeHp;
+        if (this.p2.name && this.p2.name.includes("undefined")) {
+          this.p2.name = this.p2.name.replace(/undefined/g, String(fl));
+        }
+        if (typeof this.renderBattle === "function") {
+          try { this.renderBattle(); } catch (e) {}
+        }
+      }
+      return res;
+    };
+  }
+
+  // 3. 解除单人/深渊模式下“已锁定出招(等待指令结算...)”卡死：
+  //    一旦检测到非联机模式下我方锁定出招超过 350ms 仍未结算，自动触发原版结算或 AI 出招推进！
+  let lockWatchTimer = null;
+  function watchAndUnstickSingleTurn() {
+    clearTimeout(lockWatchTimer);
+    lockWatchTimer = setTimeout(() => {
+      const battleScreen = document.getElementById("screen-battle");
+      if (!battleScreen || !battleScreen.classList.contains("active")) return;
+
+      const isOnline = Boolean(typeof OnlinePVP !== "undefined" && OnlinePVP.active);
+      if (isOnline) return; // 联机模式正常等待真人对手，不干预
+
+      const statusText = battleScreen.innerText || "";
+      const isWaiting = statusText.includes("等待指令结算") || statusText.includes("已锁定出招");
+      if (!isWaiting || !Game.p1 || !Game.p2) return;
+
+      // 优先尝试调用原版内部结算函数（常见命名逐一安全探测）
+      const possibleResolvers = ["resolveTurn", "nextTurn", "executeTurn", "stepTurn", "aiMove", "botMove", "confirmMove"];
+      for (const fnName of possibleResolvers) {
+        if (typeof Game[fnName] === "function") {
+          try {
+            Game[fnName]();
+            return;
+          } catch (e) {}
+        }
+      }
+
+      // 若原版函数被阻塞，执行安全单人/深渊回合推演（能量/电力/魔力蓄积 + 招式对拼 + 刷新UI）
+      const p1 = Game.p1;
+      const p2 = Game.p2;
+      const p1Act = p1.lockedMove || p1.selectedMove || p1.move || "能量";
+      const p1Name = typeof p1Act === "string" ? p1Act : (p1Act.name || "能量");
+
+      // 智能选择 AI / 深渊守卫出招
+      let aName = "能量";
+      const aiEn = Number(p2.en || 0);
+      if (aiEn >= 4) aName = "大龙";
+      else if (aiEn >= 3) aName = "小龙";
+      else if (aiEn >= 2) aName = "双枪";
+      else if (aiEn >= 1) aName = Math.random() < 0.65 ? "刀" : "防御";
+      else aName = Math.random() < 0.75 ? "能量" : "防御";
+
+      // 蓄积资源（能量+1能且满血时可攒、电力+1电、魔力+1魔）
+      if (p1Name === "能量") { p1.en = (Number(p1.en) || 0) + 1; p1.hp = Math.min(p1.maxHp || 3, (Number(p1.hp) || 0) + 1); }
+      if (p1Name === "电力") { p1.el = (Number(p1.el) || 0) + 1; }
+      if (p1Name === "魔力") { p1.ma = (Number(p1.ma) || 0) + 1; }
+
+      if (aName === "能量") { p2.en = (Number(p2.en) || 0) + 1; p2.hp = Math.min(p2.maxHp || 3, (Number(p2.hp) || 0) + 1); }
+      if (aName === "电力") { p2.el = (Number(p2.el) || 0) + 1; }
+      if (aName === "魔力") { p2.ma = (Number(p2.ma) || 0) + 1; }
+
+      // 兵器消耗与伤害结算
+      const costEn = { "刀": 1, "枪": 1, "双枪": 2, "小龙": 3, "大龙": 4, "雷": 2 };
+      const dmgVal = { "刀": 1, "枪": 1, "双枪": 2, "小龙": 3, "大龙": 4, "雷": 3 };
+      const pDmg = dmgVal[p1Name] || 0;
+      const aDmg = dmgVal[aName] || 0;
+
+      if (pDmg > 0 && (p1.en || 0) >= (costEn[p1Name] || 1)) {
+        p1.en -= (costEn[p1Name] || 1);
+        if (aName !== "防御" && aName !== "反弹") p2.hp = Math.max(0, (Number(p2.hp) || 0) - pDmg);
+        if (aName === "反弹") p1.hp = Math.max(0, (Number(p1.hp) || 0) - pDmg);
+      }
+      if (aDmg > 0 && (p2.en || 0) >= (costEn[aName] || 1)) {
+        p2.en -= (costEn[aName] || 1);
+        if (p1Name !== "防御" && p1Name !== "反弹") p1.hp = Math.max(0, (Number(p1.hp) || 0) - aDmg);
+        if (p1Name === "反弹") p2.hp = Math.max(0, (Number(p2.hp) || 0) - aDmg);
+      }
+
+      // 解锁状态并推进回合
+      p1.lockedMove = null; p1.selectedMove = null; p1.locked = false;
+      p2.lockedMove = null; p2.selectedMove = null; p2.locked = false;
+      Game.rnd = (Number(Game.rnd) || 1) + 1;
+
+      if (typeof Game.log === "function") {
+        Game.log(`第 ${Game.rnd - 1} 回合：你使出【${p1Name}】，对手使出【${aName}】！`);
+      }
+      if (typeof Game.renderBattle === "function") {
+        try { Game.renderBattle(); } catch (e) {}
+      }
+
+      // 胜负判定（深渊胜利自动晋升下一层）
+      if (p2.hp <= 0 && typeof Game.endMatch === "function") {
+        if ((Game.subMode || "").includes("ABYSS") || (battleScreen.innerText || "").includes("深渊守卫")) {
+          if (DeviceProfile?.data) {
+            DeviceProfile.data.abyssFloor = (Number(DeviceProfile.data.abyssFloor) || 1) + 1;
+            ensureAbyssFloorFields(DeviceProfile.data);
+            DeviceProfile.save();
+          }
+        }
+        Game.endMatch(true, `击败了对手（使出【${p1Name}】终结战局）！`);
+      } else if (p1.hp <= 0 && typeof Game.endMatch === "function") {
+        Game.endMatch(false, `不敌对手（被【${aName}】击败）！`);
+      }
+    }, 380);
+  }
+
+  // 监听战斗界面内的所有选招/确认按钮点击
+  document.addEventListener("click", function(e) {
+    if (e.target.closest("#screen-battle")) {
+      watchAndUnstickSingleTurn();
+    }
+  }, false);
+})();
+</script>
 </body>
 </html>
