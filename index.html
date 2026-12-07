@@ -19596,6 +19596,179 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   方式二：零维护自动识别秘宝黑名单（未来新增任意新武器自动开启真实评分，商店秘宝100%排除）
+   ========================================================================== */
+(function autoExcludeVaultBlackListForRealScore() {
+  // 动态收集全游戏秘宝商店与军火库道具名称作为黑名单
+  window.GetDynamicVaultBlacklist = function() {
+    const blackSet = new Set([
+      "防御", "反弹", "蓄势", "普通攻击", "未知", "无", "空"
+    ]);
+
+    // 1. 自动扫描原版代码中可能存在的秘宝/商店数组配置
+    const candidatePools = [
+      typeof VAULT_DB !== "undefined" ? VAULT_DB : null,
+      typeof VAULT_ITEMS !== "undefined" ? VAULT_ITEMS : null,
+      typeof SHOP_ITEMS !== "undefined" ? SHOP_ITEMS : null,
+      typeof MYSTERY_SHOP !== "undefined" ? MYSTERY_SHOP : null
+    ];
+    candidatePools.forEach(pool => {
+      if (Array.isArray(pool)) {
+        pool.forEach(it => {
+          if (it && it.name) blackSet.add(String(it.name).trim());
+        });
+      } else if (pool && typeof pool === "object") {
+        Object.values(pool).forEach(it => {
+          if (it && it.name) blackSet.add(String(it.name).trim());
+        });
+      }
+    });
+
+    // 2. 自动扫描当前 DOM 中秘宝商店卡片里的商品名称
+    document.querySelectorAll("#screen-shop .card-3d, #shop-grid .card-3d, [data-vault-name]").forEach(el => {
+      const vAttr = el.getAttribute("data-vault-name");
+      if (vAttr) blackSet.add(vAttr.trim());
+      const titleEl = el.querySelector("b, strong, h3, h4, .card-head span");
+      const raw = (titleEl?.textContent || "").trim().replace(/^【|】$/g, "");
+      if (raw && raw.length <= 18) blackSet.add(raw);
+    });
+
+    // 3. 读取过往记录的本机秘宝黑名单缓存，确保跨页面依然有效
+    try {
+      const saved = JSON.parse(localStorage.getItem("GE_V10_VAULT_BLACKLIST") || "[]");
+      if (Array.isArray(saved)) saved.forEach(n => blackSet.add(n));
+    } catch (e) {}
+
+    return blackSet;
+  };
+
+  function rememberVaultItem(name) {
+    if (!name) return;
+    const clean = String(name).trim();
+    if (!clean) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem("GE_V10_VAULT_BLACKLIST") || "[]");
+      if (!saved.includes(clean)) {
+        saved.push(clean);
+        localStorage.setItem("GE_V10_VAULT_BLACKLIST", JSON.stringify(saved));
+      }
+    } catch (e) {}
+  }
+
+  // 核心判定函数：只要不在秘宝黑名单内，任何现有或未来新增的武器均自动判定为合法计分兵器！
+  window.IsOfficialScoredWeapon = function(name) {
+    if (!name) return false;
+    const clean = String(name).trim();
+    if (!clean || clean === "undefined" || clean === "null") return false;
+    if (clean.startsWith("[")) return false; // 排除带涂装品质前缀的皮肤名
+    const blackSet = window.GetDynamicVaultBlacklist();
+    return !blackSet.has(clean);
+  };
+
+  // 1. 清理存档中之前误记进 weaponPerfLogs 的秘宝道具记录
+  function purgeVaultFromPerfLogs() {
+    if (typeof DeviceProfile === "undefined" || !DeviceProfile.data) return;
+    const logs = DeviceProfile.data.weaponPerfLogs;
+    if (!logs || typeof logs !== "object") return;
+    let dirty = false;
+    Object.keys(logs).forEach(k => {
+      if (!window.IsOfficialScoredWeapon(k)) {
+        delete logs[k];
+        dirty = true;
+      }
+    });
+    if (dirty) DeviceProfile.save();
+  }
+
+  // 2. 拦截表现分系统：秘宝道具拒绝计算或记录表现分，所有现有/新增武器全自动放行
+  if (typeof PerfScoreSystem !== "undefined") {
+    const _origCalcGain = PerfScoreSystem.calcSingleMatchGain.bind(PerfScoreSystem);
+    PerfScoreSystem.calcSingleMatchGain = function(weaponName, numScore, isVictory) {
+      if (!window.IsOfficialScoredWeapon(weaponName)) return 0;
+      return _origCalcGain(weaponName, numScore, isVictory);
+    };
+
+    const _origRecordScore = PerfScoreSystem.recordMatchScore.bind(PerfScoreSystem);
+    PerfScoreSystem.recordMatchScore = function(weaponName, numScore, forcedGain = null) {
+      if (!window.IsOfficialScoredWeapon(weaponName)) return 0;
+      return _origRecordScore(weaponName, numScore, forcedGain);
+    };
+
+    const _origGetPerf = PerfScoreSystem.getWeaponPerf.bind(PerfScoreSystem);
+    PerfScoreSystem.getWeaponPerf = function(weaponName) {
+      if (!window.IsOfficialScoredWeapon(weaponName)) return 0;
+      return _origGetPerf(weaponName);
+    };
+  }
+
+  // 3. 战斗出招与结算追踪：使用秘宝(kind === "VAULT")时自动记入黑名单并跳过，结算归因到正式出战武器
+  let lastValidWeapon = "刀";
+  if (typeof Game !== "undefined") {
+    if (typeof Game.startBattle === "function") {
+      const _origStart = Game.startBattle.bind(Game);
+      Game.startBattle = function(...args) {
+        lastValidWeapon = "刀";
+        return _origStart(...args);
+      };
+    }
+
+    if (typeof Game.pickMove === "function") {
+      const _origPick = Game.pickMove.bind(Game);
+      Game.pickMove = function(kind, name, vIdx) {
+        if (kind === "VAULT") {
+          rememberVaultItem(name);
+        } else if (window.IsOfficialScoredWeapon(name)) {
+          lastValidWeapon = name;
+        }
+        return _origPick(kind, name, vIdx);
+      };
+    }
+
+    if (typeof Game.endMatch === "function") {
+      const _vaultSafeEnd = Game.endMatch.bind(Game);
+      Game.endMatch = function(p1Won, lastMsg) {
+        if (!window.IsOfficialScoredWeapon(this.lastUsedWeapon)) {
+          this.lastUsedWeapon = lastValidWeapon;
+        }
+        return _vaultSafeEnd(p1Won, lastMsg);
+      };
+    }
+  }
+
+  // 4. 清除秘宝商店界面及所有非武器信息页面卡片上的真实评分与详情按钮
+  function cleanShopCardsRealScore() {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const isWeaponInfoPage = activeScreen.id.includes("weapon") ||
+      (activeScreen.textContent || "").includes("武器信息与战力精通殿堂");
+
+    if (!isWeaponInfoPage) {
+      activeScreen.querySelectorAll(".btn-real-perf-detail, .btn-wep-detail").forEach(b => b.remove());
+      activeScreen.querySelectorAll(".card-3d").forEach(card => {
+        const titleEl = card.querySelector("b, strong, h3, h4, .card-head span");
+        const raw = (titleEl?.textContent || "").trim().replace(/^【|】$/g, "");
+        if (raw && (activeScreen.id.includes("shop") || (activeScreen.textContent || "").includes("秘宝"))) {
+          rememberVaultItem(raw);
+        }
+        card.querySelectorAll("div, span").forEach(el => {
+          const t = (el.textContent || "").trim();
+          if (t.startsWith("真实评分") || t.includes("Real Point")) {
+            el.remove();
+          }
+        });
+      });
+    }
+  }
+
+  document.addEventListener("click", () => setTimeout(cleanShopCardsRealScore, 40));
+  window.addEventListener("DOMContentLoaded", () => {
+    purgeVaultFromPerfLogs();
+    setTimeout(cleanShopCardsRealScore, 150);
+  });
+})();
+</script>
 
 </body>
 </html>
