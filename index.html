@@ -15895,6 +15895,141 @@ document.addEventListener("click", function(e) {
   window.OpenSafeWeaponDetail(wName);
 }, true);
 </script>
+<script>
+/* ==========================================================================
+   巅峰对决 3个月跨赛季自动重置系统（2026 Q4 为 S1 赛季起点 · 每季度自动更迭）
+   ========================================================================== */
+const PeakSeasonSystem = {
+  // 计算当前所属赛季编号（以 2026年10~12月 为 S1，每3个月推进1个赛季）
+  getSeasonInfo(dateObj = new Date()) {
+    const y = dateObj.getFullYear();
+    const m = dateObj.getMonth(); // 0 ~ 11
+    const q = Math.floor(m / 3);  // 0:1-3月, 1:4-6月, 2:7-9月, 3:10-12月
+    const baseIndex = 2026 * 4 + 3; // 2026 Q4 = S1
+    const curIndex = y * 4 + q;
+    const seasonNum = Math.max(1, curIndex - baseIndex + 1);
+
+    // 计算下次重置时间（下一个季度的第1天 00:00:00）
+    const nextQ = (q + 1) % 4;
+    const nextY = y + (q === 3 ? 1 : 0);
+    const nextResetDate = new Date(nextY, nextQ * 3, 1, 0, 0, 0);
+    const daysLeft = Math.max(1, Math.ceil((nextResetDate - dateObj) / 86400000));
+    const nextDateStr = `${nextY}-${String(nextQ * 3 + 1).padStart(2, "0")}-01`;
+
+    return {
+      seasonNum,
+      code: `S${seasonNum}`,
+      nextDateStr,
+      daysLeft
+    };
+  },
+
+  // 检查并执行跨赛季重置（forceNext = true 可用于 Creator 后台演练跨赛季结算）
+  checkAndApplyReset(forceNext = false) {
+    if (typeof DeviceProfile === "undefined" || !DeviceProfile.data) return;
+    const d = DeviceProfile.data;
+    const info = this.getSeasonInfo();
+
+    // 首次接入赛季系统时，记录当前为 S1，不误清当前已有分数
+    if (!d.peakSeasonNum) {
+      d.peakSeasonNum = info.seasonNum;
+      if (!Array.isArray(d.peakSeasonHistory)) d.peakSeasonHistory = [];
+      DeviceProfile.save();
+      return;
+    }
+
+    const targetSeason = forceNext ? (d.peakSeasonNum + 1) : info.seasonNum;
+    if (targetSeason <= d.peakSeasonNum) return;
+
+    const oldSeasonCode = `S${d.peakSeasonNum}`;
+    const oldPoints = Math.max(0, Math.floor(Number(d.peakPoints || 0)));
+    const oldPeakTier = (typeof RankConfig !== "undefined" && typeof RankConfig.parsePeak === "function")
+      ? RankConfig.parsePeak(oldPoints)
+      : { title: "寄世蜉蝣", col: "#94a3b8" };
+
+    // 1. 归档上赛季巅峰荣誉记录
+    if (!Array.isArray(d.peakSeasonHistory)) d.peakSeasonHistory = [];
+    d.peakSeasonHistory.unshift({
+      season: oldSeasonCode,
+      points: oldPoints,
+      title: oldPeakTier.title,
+      ts: Date.now()
+    });
+
+    // 2. 发放跨赛季结算奖励（按上赛季巅峰积分折算钻石与金币）
+    const rewardDia = Math.min(2000, 100 + Math.floor(oldPoints / 10));
+    const rewardGold = Math.min(20000, 1000 + oldPoints * 2);
+    d.diamonds = (d.diamonds || 0) + rewardDia;
+    d.gold = (d.gold || 0) + rewardGold;
+
+    // 3. 重置新赛季巅峰积分与巅峰能量
+    d.peakSeasonNum = targetSeason;
+    d.peakPoints = 0;
+    d.peakEnergy = 0;
+    DeviceProfile.save();
+
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) BigEmblems.renderHomeShowcase();
+
+    // 4. 弹出跨赛季结算公告弹窗
+    const box = document.getElementById("modal-uni-box");
+    const modal = document.getElementById("modal-universal");
+    if (box && modal) {
+      box.innerHTML = `
+        <div style="text-align:center;padding:12px;">
+          <div style="font-size:12px;letter-spacing:3px;color:#00f2fe;font-weight:900;">👑 巅峰对决 · 三月期跨赛季更迭结算 👑</div>
+          <h2 style="color:#ffd700;font-size:24px;margin:8px 0;">${oldSeasonCode} 赛季圆满落幕 → 正式步入 S${targetSeason} 赛季！</h2>
+          <div style="padding:14px;margin:12px 0;border-radius:12px;background:rgba(15,23,42,0.92);border:1.5px solid ${oldPeakTier.col};">
+            <div style="font-size:13px;color:#cbd5e1;">${oldSeasonCode} 赛季最终巅峰定格</div>
+            <div style="font-size:22px;font-weight:900;color:${oldPeakTier.col};margin:4px 0;">${oldPeakTier.title} · ${oldPoints} 分</div>
+            <div style="font-size:12.5px;color:#2ecc71;margin-top:6px;">🎁 跨赛季荣誉嘉奖：💎 +${rewardDia} 钻石 &nbsp;|&nbsp; 💰 +${rewardGold} 金币</div>
+          </div>
+          <div style="font-size:12.5px;color:#94a3b8;margin-bottom:14px;">新赛季巅峰积分与巅峰能量已重置归零，诸神再启征程！</div>
+          <button class="btn btn-gold" style="min-width:180px;" onclick="Game.closeModals()">⚔️ 开启 S${targetSeason} 新征程</button>
+        </div>`;
+      modal.classList.add("open");
+    }
+  }
+};
+
+// 在演武大厅巅峰大图标下方展示当前赛季（如 S1 赛季）与下次 3 个月重置倒计时
+if (typeof BigEmblems !== "undefined" && typeof BigEmblems.renderHomeShowcase === "function") {
+  const _seasonShowcase = BigEmblems.renderHomeShowcase.bind(BigEmblems);
+  BigEmblems.renderHomeShowcase = function() {
+    _seasonShowcase();
+    if (this.page === 1) {
+      const stage = document.querySelector("#menu-profile-bar .hero-stage");
+      const sNum = DeviceProfile.data?.peakSeasonNum || PeakSeasonSystem.getSeasonInfo().seasonNum;
+      const info = PeakSeasonSystem.getSeasonInfo();
+      if (stage && !stage.querySelector("#pk-season-banner")) {
+        stage.insertAdjacentHTML("beforeend", `
+          <div id="pk-season-banner" style="margin-top:5px;padding:3px 12px;border-radius:999px;background:rgba(255,0,127,0.14);border:1px solid rgba(255,133,162,0.45);font-size:11.5px;color:#ff85a2;font-weight:800;">
+            🏆 当前巅峰：<b>S${sNum} 赛季</b>（每3月重置 · 下次重置 ${info.nextDateStr}，剩 ${info.daysLeft} 天）
+          </div>`);
+      }
+    }
+  };
+}
+
+// 在 Creator 造物主后台注入【模拟跨赛季重置】按钮方便随时测试
+if (typeof CreatorConsole !== "undefined" && typeof CreatorConsole.open === "function") {
+  const _seasonCreatorOpen = CreatorConsole.open.bind(CreatorConsole);
+  CreatorConsole.open = function() {
+    _seasonCreatorOpen();
+    const box = document.getElementById("modal-uni-box");
+    const peakBtn = box?.querySelector("[onclick*='applyRankAndPeak']");
+    if (peakBtn && !box.querySelector("#btn-cr-next-season")) {
+      peakBtn.insertAdjacentHTML("afterend", `
+        <button id="btn-cr-next-season" class="btn btn-purple" style="width:100%;margin-top:6px;"
+          onclick="PeakSeasonSystem.checkAndApplyReset(true)">🔄 模拟跨赛季结算（推进至下一赛季并重置巅峰分）</button>`);
+    }
+  };
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  setTimeout(() => PeakSeasonSystem.checkAndApplyReset(false), 300);
+});
+</script>
 
 </body>
 </html>
