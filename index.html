@@ -22717,5 +22717,84 @@ body:not(.ge-in-weapon-hall) .btn-wep-detail {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   单人战斗原生内核直连修复：自动唤醒原版 AI 选招与原生【揭示】结算（彻底修复不存能量与揭示异常）
+   ========================================================================== */
+(function restoreNativeSinglePlayerRevealAndEnergy() {
+  if (typeof Game === "undefined") return;
+
+  // 1. 探测原版 Game 对象中负责【揭示】与【单人AI选招】的真实原生方法名
+  function findNativeBattleMethods() {
+    let revealFnName = "";
+    let aiPickFnName = "";
+    let lockFnName = "";
+
+    Object.getOwnPropertyNames(Game).forEach(k => {
+      if (typeof Game[k] !== "function") return;
+      const src = Game[k].toString();
+      // 跳过我们之前外挂包装过的壳函数，直找原版内核源码
+      if (src.includes("SinglePlayerAIGuard") || src.includes("watchAndUnstickSingleTurn")) return;
+
+      if (!revealFnName && (src.includes("揭示") || (src.includes("等待指令结算") && src.includes("setTimeout")))) {
+        revealFnName = k;
+      }
+      if (!aiPickFnName && (src.includes("ai") || src.includes("AI") || src.includes("bot") || src.includes("p2")) && src.includes("能量") && !src.includes("揭示")) {
+        aiPickFnName = k;
+      }
+      if (!lockFnName && src.includes("已锁定出招")) {
+        lockFnName = k;
+      }
+    });
+
+    return { revealFnName, aiPickFnName, lockFnName };
+  }
+
+  // 2. 拦截确认出招后的单人模式流程：若原版因联机补丁拦截而停在“已锁定出招”，直接唤醒原版 AI 与原生【揭示】
+  let nativeTriggerTimer = null;
+  document.addEventListener("click", function(e) {
+    const battleScreen = document.getElementById("screen-battle");
+    if (!battleScreen || !battleScreen.classList.contains("active")) return;
+
+    const isOnline = Boolean(typeof OnlinePVP !== "undefined" && OnlinePVP.active);
+    if (isOnline) return; // 联机模式交由双端通信正常结算
+
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const txt = (btn.textContent || "").trim();
+
+    if (txt.includes("确认出招") || txt.includes("锁定")) {
+      clearTimeout(nativeTriggerTimer);
+      // 留 180ms 给原版自身执行；若 180ms 后仍停留在“已锁定出招(等待指令结算...)”，立即唤醒原版 AI + 原生揭示
+      nativeTriggerTimer = setTimeout(() => {
+        const curText = battleScreen.innerText || "";
+        if (!curText.includes("等待指令结算") && !curText.includes("已锁定出招")) return;
+
+        const { revealFnName, aiPickFnName } = findNativeBattleMethods();
+
+        // 先让原版 AI 为 p2 选定招式
+        if (aiPickFnName && typeof Game[aiPickFnName] === "function") {
+          try { Game[aiPickFnName](); } catch (err) {}
+        }
+
+        // 若 p2 仍未有选招对象，按与 p1 完全一致的数据结构镜像补齐默认蓄能招式
+        if (Game.p1 && Game.p2) {
+          Object.keys(Game.p1).forEach(prop => {
+            const val = Game.p1[prop];
+            if (val && typeof val === "object" && ("name" in val || "kind" in val) && !Game.p2[prop]) {
+              Game.p2[prop] = { ...val, name: "能量", kind: val.kind || "RES" };
+            }
+          });
+        }
+
+        // 调用原版【揭示】与回合结算方法（自动完成蓄积能量、满能加甲、伤害判定与下一回合推进）
+        if (revealFnName && typeof Game[revealFnName] === "function") {
+          try { Game[revealFnName](); } catch (err) {}
+        }
+      }, 180);
+    }
+  }, false);
+})();
+</script>
 </body>
 </html>
