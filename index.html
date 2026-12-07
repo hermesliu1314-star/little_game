@@ -22796,5 +22796,308 @@ body:not(.ge-in-weapon-hall) .btn-wep-detail {
   }, false);
 })();
 </script>
+<script>
+/* ==========================================================================
+   1. 单人演武 & 深渊爬塔强制接管引擎（招式规则、资源同步、HUD刷新与双雄揭示）
+   ========================================================================== */
+window.SingleAbyssBattleEngine = {
+  pickedMoveName: "",
+
+  MOVE_RULES: {
+    "能量":     { type: "RES", en: 0, el: 0, ma: 0, dmg: 0, gainEn: 1 },
+    "电力":     { type: "RES", en: 0, el: 0, ma: 0, dmg: 0, gainEl: 1 },
+    "魔力":     { type: "RES", en: 0, el: 0, ma: 0, dmg: 0, gainMa: 1 },
+    "小防":     { type: "DEF", en: 0, el: 0, ma: 0, dmg: 0, blockMax: 1 },
+    "大防":     { type: "DEF", en: 0, el: 0, ma: 0, dmg: 0, blockMax: 3 },
+    "结界":     { type: "DEF", en: 0, el: 0, ma: 0, dmg: 0, blockMax: 5 },
+    "反弹":     { type: "REF", en: 0, el: 0, ma: 0, dmg: 0 },
+    "刀":       { type: "ATK", en: 1, el: 0, ma: 0, dmg: 1 },
+    "枪":       { type: "ATK", en: 1, el: 0, ma: 0, dmg: 1 },
+    "双枪":     { type: "ATK", en: 2, el: 0, ma: 0, dmg: 2 },
+    "小龙":     { type: "ATK", en: 3, el: 0, ma: 0, dmg: 3 },
+    "大龙":     { type: "ATK", en: 4, el: 0, ma: 0, dmg: 4 },
+    "雷":       { type: "ATK", en: 0, el: 2, ma: 0, dmg: 3 },
+    "过载爆破": { type: "ATK", en: 1, el: 2, ma: 0, dmg: 4 },
+    "噬魂":     { type: "ATK", en: 0, el: 0, ma: 2, dmg: 3 },
+    "陨星":     { type: "ATK", en: 2, el: 0, ma: 2, dmg: 4 },
+    "圣剑":     { type: "ATK", en: 3, el: 1, ma: 1, dmg: 5 },
+    "终焉创世": { type: "ATK", en: 5, el: 0, ma: 0, dmg: 6 }
+  },
+
+  isSingleOrAbyssMode() {
+    const battleScreen = document.getElementById("screen-battle");
+    if (!battleScreen || !battleScreen.classList.contains("active")) return false;
+    const isOnline = Boolean(typeof OnlinePVP !== "undefined" && OnlinePVP.active);
+    return !isOnline;
+  },
+
+  getFighterRes(f) {
+    if (!f) return { hp: 3, maxHp: 3, arm: 0, en: 0, el: 0, ma: 0 };
+    return {
+      hp:    Number(f.hp ?? 3),
+      maxHp: Number(f.maxHp ?? 3),
+      arm:   Number(f.arm ?? f.armor ?? f.shield ?? 0),
+      en:    Math.max(Number(f.en || 0), Number(f.energy || 0)),
+      el:    Math.max(Number(f.el || 0), Number(f.elec || 0)),
+      ma:    Math.max(Number(f.ma || 0), Number(f.mana || 0))
+    };
+  },
+
+  setFighterRes(f, st) {
+    if (!f) return;
+    f.hp = st.hp;
+    f.maxHp = st.maxHp;
+    f.arm = st.arm; f.armor = st.arm; f.shield = st.arm;
+    f.en = st.en; f.energy = st.en;
+    f.el = st.el; f.elec = st.el;
+    f.ma = st.ma; f.mana = st.ma;
+  },
+
+  refreshBattleHUDAndCards() {
+    const battleScreen = document.getElementById("screen-battle");
+    if (!battleScreen || typeof Game === "undefined" || !Game.p1 || !Game.p2) return;
+
+    const p1 = this.getFighterRes(Game.p1);
+    const p2 = this.getFighterRes(Game.p2);
+    const rnd = Number(Game.rnd || 1);
+
+    battleScreen.querySelectorAll("div, span, b").forEach(el => {
+      if (el.children.length === 0 && el.textContent && /^第\s*\d+\s*回合/.test(el.textContent.trim())) {
+        el.textContent = el.textContent.replace(/第\s*\d+\s*回合/, `第 ${rnd} 回合`);
+      }
+    });
+
+    const topBar = battleScreen.firstElementChild;
+    if (topBar) {
+      const leftZone = topBar.firstElementChild;
+      const rightZone = topBar.lastElementChild;
+      if (leftZone) {
+        leftZone.innerHTML = leftZone.innerHTML
+          .replace(/❤️\s*[\dNaN]+\/[\dNaN]+\s*\(\+\d+甲\)/g, `❤️ ${p1.hp}/${p1.maxHp} (+${p1.arm}甲)`)
+          .replace(/⚡\s*\d+能\s*🔋\s*\d+电\s*🔮\s*\d+魔/g, `⚡ ${p1.en}能 🔋 ${p1.el}电 🔮 ${p1.ma}魔`);
+      }
+      if (rightZone && rightZone !== leftZone) {
+        rightZone.innerHTML = rightZone.innerHTML
+          .replace(/❤️\s*[\dNaN]+\/[\dNaN]+\s*\(\+\d+甲\)/g, `❤️ ${p2.hp}/${p2.maxHp} (+${p2.arm}甲)`)
+          .replace(/⚡\s*\d+能\s*🔋\s*\d+电\s*🔮\s*\d+魔/g, `⚡ ${p2.en}能 🔋 ${p2.el}电 🔮 ${p2.ma}魔`);
+      }
+    }
+
+    battleScreen.querySelectorAll(".card-3d").forEach(card => {
+      const titleEl = card.querySelector("b, strong, h3, h4, .card-head span");
+      const mName = (titleEl?.textContent || "").trim().replace(/^【|】$/g, "");
+      const rule = this.MOVE_RULES[mName];
+      if (!rule) return;
+
+      const canUse = p1.en >= rule.en && p1.el >= rule.el && p1.ma >= rule.ma;
+      card.style.opacity = canUse ? "1" : "0.45";
+      card.style.pointerEvents = canUse ? "auto" : "none";
+      card.style.borderColor = (this.pickedMoveName === mName) ? "#ffd700" : (canUse ? "rgba(0,242,254,0.45)" : "");
+      card.style.boxShadow = (this.pickedMoveName === mName) ? "0 0 18px rgba(255,215,0,0.65)" : "";
+    });
+
+    battleScreen.querySelectorAll("button").forEach(b => {
+      const t = (b.textContent || "").trim();
+      if (t.includes("确认出招") || t.includes("已锁定出招") || t.includes("请选择本回合")) {
+        b.disabled = !this.pickedMoveName;
+        b.style.opacity = this.pickedMoveName ? "1" : "0.6";
+        b.style.pointerEvents = "auto";
+        b.textContent = this.pickedMoveName ? `✔ 确认出招 (${this.pickedMoveName})` : "请选择本回合招式";
+      }
+    });
+  },
+
+  chooseSmartAIMove(p2, p1) {
+    if (p1.en >= 2 && Math.random() < 0.35) return Math.random() < 0.5 ? "大防" : "反弹";
+    if (p2.en >= 5) return "终焉创世";
+    if (p2.en >= 4) return "大龙";
+    if (p2.en >= 3) return "小龙";
+    if (p2.en >= 2) return "双枪";
+    if (p2.en >= 1) return Math.random() < 0.7 ? "刀" : "小防";
+    const r = Math.random();
+    if (r < 0.72) return "能量";
+    if (r < 0.86) return "电力";
+    return "魔力";
+  },
+
+  showForceRevealBanner(rnd, p1Move, p2Move, summaryText, callback) {
+    let rev = document.getElementById("ge-force-reveal-box");
+    if (!rev) {
+      rev = document.createElement("div");
+      rev.id = "ge-force-reveal-box";
+      rev.style.cssText = "position:fixed;inset:0;z-index:105000;background:rgba(4,7,15,0.78);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;pointer-events:none;";
+      document.body.appendChild(rev);
+    }
+
+    rev.innerHTML = `
+      <div style="width:min(540px, 92vw);padding:20px 24px;border-radius:16px;background:radial-gradient(circle at 50% 0%, rgba(255,215,0,0.22), rgba(12,18,34,0.98));border:2px solid #ffd700;box-shadow:0 20px 60px rgba(0,0,0,0.95);text-align:center;">
+        <div style="font-size:12px;letter-spacing:3px;color:#00f2fe;font-weight:900;">⚔️ 第 ${rnd} 回合 · 双雄揭示 ⚔️</div>
+        <div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:14px;margin:14px 0;">
+          <div style="padding:12px;border-radius:12px;background:rgba(0,242,254,0.12);border:1px solid #00f2fe;">
+            <div style="font-size:11.5px;color:#94a3b8;">我方出招</div>
+            <div style="font-size:22px;font-weight:900;color:#00f2fe;margin-top:4px;">${p1Move}</div>
+          </div>
+          <div style="font-size:20px;font-weight:900;color:#ffd700;">VS</div>
+          <div style="padding:12px;border-radius:12px;background:rgba(255,0,127,0.12);border:1px solid #ff4757;">
+            <div style="font-size:11.5px;color:#94a3b8;">敌方出招</div>
+            <div style="font-size:22px;font-weight:900;color:#ff85a2;margin-top:4px;">${p2Move}</div>
+          </div>
+        </div>
+        <div style="font-size:14px;font-weight:900;color:#ffd700;">${summaryText}</div>
+      </div>`;
+    rev.style.display = "flex";
+
+    setTimeout(() => {
+      rev.style.display = "none";
+      if (typeof callback === "function") callback();
+    }, 1050);
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 单人演武 & 深渊爬塔最高优先级事件捕获与回合结算仲裁器
+   ========================================================================== */
+(function bindSingleAndAbyssBattleEvents() {
+  const Eng = window.SingleAbyssBattleEngine;
+  if (!Eng) return;
+
+  document.addEventListener("click", function(e) {
+    if (!Eng.isSingleOrAbyssMode() || typeof Game === "undefined" || !Game.p1 || !Game.p2) return;
+    const battleScreen = document.getElementById("screen-battle");
+    if (!battleScreen || !battleScreen.contains(e.target)) return;
+
+    // 1. 点击招式卡片选中招式
+    const card = e.target.closest(".card-3d");
+    if (card) {
+      const titleEl = card.querySelector("b, strong, h3, h4, .card-head span");
+      const mName = (titleEl?.textContent || "").trim().replace(/^【|】$/g, "");
+      const rule = Eng.MOVE_RULES[mName];
+      if (!rule) return;
+
+      const p1 = Eng.getFighterRes(Game.p1);
+      if (p1.en < rule.en || p1.el < rule.el || p1.ma < rule.ma) {
+        if (typeof Game.toast === "function") Game.toast(`⛔ 资源不足，无法使用【${mName}】！`);
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+      Eng.pickedMoveName = mName;
+      if (rule.type === "ATK" && typeof window.IsOfficialScoredWeapon === "function" && window.IsOfficialScoredWeapon(mName)) {
+        Game.lastUsedWeapon = mName;
+      }
+      Eng.refreshBattleHUDAndCards();
+      return;
+    }
+
+    // 2. 点击【✔ 确认出招】执行单人/深渊回合揭示与完整状态结算
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const bTxt = (btn.textContent || "").trim();
+    if (bTxt.includes("确认出招") || bTxt.includes("已锁定出招") || bTxt.includes("请选择本回合")) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+      if (!Eng.pickedMoveName) {
+        if (typeof Game.toast === "function") Game.toast("⚠️ 请先在下方选择一张招式卡片！");
+        return;
+      }
+
+      const p1Move = Eng.pickedMoveName;
+      const p1 = Eng.getFighterRes(Game.p1);
+      const p2 = Eng.getFighterRes(Game.p2);
+      const p2Move = Eng.chooseSmartAIMove(p2, p1);
+      const r1 = Eng.MOVE_RULES[p1Move] || Eng.MOVE_RULES["能量"];
+      const r2 = Eng.MOVE_RULES[p2Move] || Eng.MOVE_RULES["能量"];
+      const curRnd = Number(Game.rnd || 1);
+
+      p1.en = Math.max(0, p1.en - r1.en) + (r1.gainEn || 0);
+      p1.el = Math.max(0, p1.el - r1.el) + (r1.gainEl || 0);
+      p1.ma = Math.max(0, p1.ma - r1.ma) + (r1.gainMa || 0);
+      if (p1Move === "能量" && p1.en > 10) { p1.en = 10; p1.arm += 1; }
+
+      p2.en = Math.max(0, p2.en - r2.en) + (r2.gainEn || 0);
+      p2.el = Math.max(0, p2.el - r2.el) + (r2.gainEl || 0);
+      p2.ma = Math.max(0, p2.ma - r2.ma) + (r2.gainMa || 0);
+      if (p2Move === "能量" && p2.en > 10) { p2.en = 10; p2.arm += 1; }
+
+      let dmgToP2 = 0, dmgToP1 = 0, summary = "";
+      if (r1.type === "ATK" && r2.type === "ATK") {
+        if (r1.dmg > r2.dmg) { dmgToP2 = r1.dmg - r2.dmg; summary = `我方【${p1Move}】压制敌方【${p2Move}】，造成 ${dmgToP2} 点伤害！`; }
+        else if (r2.dmg > r1.dmg) { dmgToP1 = r2.dmg - r1.dmg; summary = `敌方【${p2Move}】压制我方【${p1Move}】，我方受到 ${dmgToP1} 点伤害！`; }
+        else { summary = `双方【${p1Move}】与【${p2Move}】势均力敌，互相抵消！`; }
+      } else {
+        if (r1.type === "ATK") {
+          if (r2.type === "DEF" && (r2.blockMax || 0) >= r1.dmg) {
+            summary = `我方【${p1Move}】被敌方【${p2Move}】完美格挡！`;
+          } else if (r2.type === "REF") {
+            dmgToP1 = r1.dmg;
+            summary = `⚠️ 惨遭反弹！我方【${p1Move}】被敌方【反弹】震伤 ${dmgToP1} 点！`;
+          } else {
+            dmgToP2 = r1.dmg;
+            summary = `💥 命中！我方【${p1Move}】击中正在【${p2Move}】的对手，造成 ${dmgToP2} 点伤害！`;
+          }
+        }
+        if (r2.type === "ATK") {
+          if (r1.type === "DEF" && (r1.blockMax || 0) >= r2.dmg) {
+            summary += ` 我方【${p1Move}】成功防住敌方【${p2Move}】！`;
+          } else if (r1.type === "REF") {
+            dmgToP2 += r2.dmg;
+            summary += ` ✨ 完美反弹！将敌方【${p2Move}】的 ${r2.dmg} 点伤害尽数奉还！`;
+          } else {
+            dmgToP1 += r2.dmg;
+            summary += ` 敌方【${p2Move}】命中我方，造成 ${dmgToP1} 点伤害！`;
+          }
+        }
+        if (!summary) {
+          summary = `双方各自蓄势调整（我方【${p1Move}】· 敌方【${p2Move}】），资源已存入！`;
+        }
+      }
+
+      const applyDamage = (target, dmg) => {
+        if (dmg <= 0) return;
+        if (target.arm >= dmg) { target.arm -= dmg; }
+        else { const rem = dmg - target.arm; target.arm = 0; target.hp = Math.max(0, target.hp - rem); }
+      };
+      applyDamage(p2, dmgToP2);
+      applyDamage(p1, dmgToP1);
+
+      Eng.setFighterRes(Game.p1, p1);
+      Eng.setFighterRes(Game.p2, p2);
+      Game.rnd = curRnd + 1;
+      Eng.pickedMoveName = "";
+
+      Eng.showForceRevealBanner(curRnd, p1Move, p2Move, summary, () => {
+        Eng.refreshBattleHUDAndCards();
+        if (p2.hp <= 0 && typeof Game.endMatch === "function") {
+          if ((Game.subMode || "").includes("ABYSS") || (battleScreen.innerText || "").includes("深渊守卫")) {
+            if (DeviceProfile?.data) {
+              DeviceProfile.data.abyssFloor = (Number(DeviceProfile.data.abyssFloor) || 1) + 1;
+              DeviceProfile.save();
+            }
+          }
+          Game.endMatch(true, `使用【${p1Move}】击败了对手！`);
+        } else if (p1.hp <= 0 && typeof Game.endMatch === "function") {
+          Game.endMatch(false, `被对手【${p2Move}】击败！`);
+        }
+      });
+    }
+  }, true);
+
+  if (typeof Game !== "undefined" && typeof Game.startBattle === "function") {
+    const _ovStart = Game.startBattle.bind(Game);
+    Game.startBattle = function(...args) {
+      Eng.pickedMoveName = "";
+      const res = _ovStart(...args);
+      setTimeout(() => Eng.refreshBattleHUDAndCards(), 60);
+      return res;
+    };
+  }
+})();
+</script>
 </body>
 </html>
