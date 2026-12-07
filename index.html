@@ -22462,5 +22462,124 @@ document.addEventListener("click", function(e) {
   }, false);
 })();
 </script>
+<style>
+/* 绝对硬限制：全游戏只有【武器信息与战力精通殿堂】允许显示真实评分详解按钮，其余一切界面与弹窗全部隐藏 */
+body:not(.ge-in-weapon-hall) .btn-real-perf-detail,
+body:not(.ge-in-weapon-hall) .btn-modal-perf-detail,
+body:not(.ge-in-weapon-hall) .btn-wep-detail {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   绝对硬限制：仅限局外【武器信息】界面可显示与打开真实评分详解 + 修复深渊层数与能量字段
+   ========================================================================== */
+(function strictWeaponHallOnlyAndFixAbyssEnergy() {
+  // 1. 精准判定当前是否处于局外【武器信息与战力精通殿堂】
+  function isStrictlyInWeaponHall() {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return false;
+    if (activeScreen.id === "screen-battle") return false;
+    const isWeaponPage = activeScreen.id.includes("weapon") ||
+      (activeScreen.textContent || "").includes("武器信息与战力精通殿堂");
+    if (!isWeaponPage) return false;
+
+    // 若屏幕上有选命格、深渊、战斗或任何遮罩弹窗打开，一律判为非局外武器殿堂
+    const bodyText = document.body.innerText || "";
+    if (bodyText.includes("选择你的命格") || bodyText.includes("命格抉择") || bodyText.includes("深渊守卫")) {
+      return false;
+    }
+    return true;
+  }
+
+  function enforceStrictDetailLock() {
+    const allowed = isStrictlyInWeaponHall();
+    document.body.classList.toggle("ge-in-weapon-hall", allowed);
+    if (!allowed) {
+      document.querySelectorAll(".btn-real-perf-detail, .btn-modal-perf-detail, .btn-wep-detail").forEach(b => b.remove());
+    }
+  }
+
+  // 2. 函数级死锁：非局外武器信息殿堂，绝对禁止打开详情页
+  if (typeof window.OpenSafeWeaponDetail === "function") {
+    const _origOpenWD = window.OpenSafeWeaponDetail;
+    window.OpenSafeWeaponDetail = function(weaponName) {
+      if (!isStrictlyInWeaponHall()) {
+        enforceStrictDetailLock();
+        return;
+      }
+      return _origOpenWD(weaponName);
+    };
+  }
+
+  document.addEventListener("click", function(e) {
+    const btn = e.target.closest(".btn-real-perf-detail, .btn-modal-perf-detail, .btn-wep-detail");
+    if (btn && !isStrictlyInWeaponHall()) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      btn.remove();
+      return;
+    }
+    setTimeout(enforceStrictDetailLock, 30);
+  }, true);
+
+  // 3. 修复深渊层数（兼容 abyssLevel / towerFloor / abyssStage 等所有别名）与 p1/p2 真实能量字段（energy/elec/mana）
+  function syncAbyssAndFighterStats() {
+    if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+      const d = DeviceProfile.data;
+      const fl = Math.max(1, Number(d.abyssFloor || d.abyssLevel || d.abyssLv || d.towerFloor || d.abyssStage || d.floor || 1));
+      d.abyssFloor = fl; d.abyssLevel = fl; d.abyssLv = fl; d.towerFloor = fl; d.abyssStage = fl; d.floor = fl;
+    }
+
+    // 修复战斗界面顶部正在显示的“第undefined层”和“NaN/NaN”
+    const battleScreen = document.getElementById("screen-battle");
+    if (battleScreen && battleScreen.classList.contains("active")) {
+      const fl = Math.max(1, Number(DeviceProfile?.data?.abyssFloor || 1));
+      const safeHp = 3 + Math.floor(fl / 2);
+      if (typeof Game !== "undefined" && Game.p2) {
+        if (Number.isNaN(Number(Game.p2.hp)) || !Game.p2.maxHp) {
+          Game.p2.maxHp = safeHp;
+          Game.p2.hp = safeHp;
+        }
+        if (typeof Game.p2.name === "string" && Game.p2.name.includes("undefined")) {
+          Game.p2.name = Game.p2.name.replace(/undefined/g, String(fl));
+        }
+      }
+      battleScreen.querySelectorAll("span, div, b").forEach(el => {
+        if (el.children.length === 0 && el.textContent) {
+          if (el.textContent.includes("第undefined层")) {
+            el.textContent = el.textContent.replace(/第undefined层/g, `第${fl}层`);
+          }
+          if (el.textContent.includes("NaN/NaN")) {
+            el.textContent = el.textContent.replace(/NaN\/NaN/g, `${safeHp}/${safeHp}`);
+          }
+        }
+      });
+
+      // 同步 p1/p2 的 energy/elec/mana 与 en/el/ma 双别名，确保选【能量】必真实加能
+      if (typeof Game !== "undefined") {
+        [Game.p1, Game.p2].forEach(f => {
+          if (!f) return;
+          const eVal = Math.max(Number(f.en || 0), Number(f.energy || 0));
+          const lVal = Math.max(Number(f.el || 0), Number(f.elec || 0));
+          const mVal = Math.max(Number(f.ma || 0), Number(f.mana || 0));
+          f.en = eVal; f.energy = eVal;
+          f.el = lVal; f.elec = lVal;
+          f.ma = mVal; f.mana = mVal;
+        });
+      }
+    }
+  }
+
+  setInterval(() => {
+    enforceStrictDetailLock();
+    syncAbyssAndFighterStats();
+  }, 400);
+})();
+</script>
 </body>
 </html>
