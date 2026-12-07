@@ -16245,6 +16245,233 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底修复：强力删除任何异常 UID（含 undefined/空键）及指定小号
+   ========================================================================== */
+(function fixForceDeleteAnyAccount() {
+  if (typeof AccountGate === "undefined") return;
+
+  // 1. 强力清洗注册表中的所有非法/损坏键（"", "undefined", "null", 无效对象）
+  function purgeBrokenEntries() {
+    let reg = {};
+    try { reg = JSON.parse(localStorage.getItem(AccountGate.REG_KEY) || "{}"); } catch (e) {}
+    let dirty = false;
+    Object.keys(reg).forEach(k => {
+      const item = reg[k];
+      if (!k || k === "undefined" || k === "null" || !item || !item.accountUid || item.accountUid === "undefined") {
+        delete reg[k];
+        dirty = true;
+      }
+    });
+    if (dirty) {
+      try { localStorage.setItem(AccountGate.REG_KEY, JSON.stringify(reg)); } catch (e) {}
+    }
+    return reg;
+  }
+
+  // 页面加载时立即执行一次底层存储清洗
+  purgeBrokenEntries();
+
+  // 2. 重写删除逻辑：同时按 key 和 accountUid 匹配删除，确保100%必删
+  AccountGate.deleteAccount = function(uid) {
+    let reg = {};
+    try { reg = JSON.parse(localStorage.getItem(this.REG_KEY) || "{}"); } catch (e) {}
+
+    const mainUid = this.makeUID(0);
+    if (uid === mainUid && Object.keys(reg).length <= 1) {
+      return alert("⛔ 唯一的本机主账号受永久保护，不可删除！");
+    }
+
+    const ok = confirm(`⚠️ 确定要永久删除该账号（UID: ${uid || "异常残余数据"}）吗？`);
+    if (!ok) return;
+
+    // 精确删除 + 遍历匹配删除（彻底清除 undefined 或空键残留）
+    delete reg[uid];
+    Object.keys(reg).forEach(k => {
+      if (k === uid || String(reg[k]?.accountUid) === String(uid) || !k || k === "undefined") {
+        delete reg[k];
+      }
+    });
+
+    try { localStorage.setItem(this.REG_KEY, JSON.stringify(reg)); } catch (e) {}
+
+    if (localStorage.getItem(this.ACTIVE_KEY) === uid || localStorage.getItem(this.ACTIVE_KEY) === "undefined") {
+      localStorage.setItem(this.ACTIVE_KEY, mainUid);
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast("🗑️ 已彻底删除该账号！");
+    }
+    this.openLoginScreen();
+  };
+
+  // 如果当前登录窗正在显示，立刻刷新清除那条 undefined 账号
+  if (document.getElementById("account-login-gate")) {
+    AccountGate.openLoginScreen();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   账号登录殿堂终极修复：彻底根除 UID:undefined 再生 + 完整恢复真实主号 + 小号必删
+   ========================================================================== */
+(function ultimateAccountSystemRepair() {
+  if (typeof AccountGate === "undefined") return;
+
+  // 1. 获取绝对合法的纯硬件指纹（绝不可能为 undefined 或空）
+  function getGuaranteedHardwareId() {
+    let fp = "";
+    try { fp = localStorage.getItem("GE_V10_PURE_HARDWARE_FP") || ""; } catch (e) {}
+    if (!fp || fp === "undefined" || !fp.startsWith("HW-")) {
+      const raw = [screen.width, screen.height, navigator.hardwareConcurrency || 4, navigator.platform || "PC"].join("|");
+      let h = 2166136261;
+      for (let i = 0; i < raw.length; i++) {
+        h ^= raw.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      fp = "HW-" + (h >>> 0).toString(16).toUpperCase().padStart(8, "0");
+      try { localStorage.setItem("GE_V10_PURE_HARDWARE_FP", fp); } catch (e) {}
+    }
+    return fp.replace(/[^A-Z0-9-]/gi, "").slice(0, 12);
+  }
+
+  // 2. 重写 makeUID：保证生成的每个 UID 格式永远标准（如 HW-6B66248-MAIN / HW-6B66248-ALT1）
+  AccountGate.makeUID = function(slotIdx) {
+    const hw = getGuaranteedHardwareId();
+    return slotIdx === 0 ? `${hw}-MAIN` : `${hw}-ALT${slotIdx}`;
+  };
+
+  // 3. 强力清洗并迁移恢复注册表：拔除一切 undefined/脏条目，保住真实数据！
+  AccountGate.loadRegistry = function() {
+    let rawReg = {};
+    try { rawReg = JSON.parse(localStorage.getItem(this.REG_KEY) || "{}"); } catch (e) {}
+
+    const mainUid = this.makeUID(0);
+    const cleanReg = {};
+    let recoveredMainData = null;
+
+    // 优先提取原本合法的 MAIN 账号，或从脏数据中抢救出进度最高的那份存档作为主号
+    Object.keys(rawReg).forEach(k => {
+      const item = rawReg[k];
+      if (!item || typeof item !== "object") return;
+
+      const isBrokenKey = !k || k === "undefined" || k === "null" || k.includes("undefined");
+      const isBrokenUid = !item.accountUid || item.accountUid === "undefined" || String(item.accountUid).includes("undefined");
+
+      if (!isBrokenKey && !isBrokenUid) {
+        // 合法的现有账号，完整保留
+        cleanReg[k] = item;
+        if (k === mainUid || item.accountSlot === 0) {
+          recoveredMainData = item;
+        }
+      } else {
+        // 从异常条目中抢救最有价值的进度（优先保留星数/金币/皮肤最多的一份）
+        if (!recoveredMainData || (item.rankStars || 0) >= (recoveredMainData.rankStars || 0)) {
+          recoveredMainData = item;
+        }
+      }
+    });
+
+    // 若当前运行内存里已有玩家数据且合法，优先同步保护
+    if (!recoveredMainData && typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+      recoveredMainData = JSON.parse(JSON.stringify(DeviceProfile.data));
+    }
+
+    // 确保主号 (HW-xxxxxxx-MAIN) 唯一且完整存在
+    if (!cleanReg[mainUid]) {
+      const base = recoveredMainData ? JSON.parse(JSON.stringify(recoveredMainData)) : {};
+      base.accountUid = mainUid;
+      base.accountSlot = 0;
+      if (!base.nickname || base.nickname === "undefined") base.nickname = "诸神行者";
+      cleanReg[mainUid] = base;
+    } else {
+      cleanReg[mainUid].accountUid = mainUid;
+      cleanReg[mainUid].accountSlot = 0;
+    }
+
+    this.saveRegistry(cleanReg);
+    return cleanReg;
+  };
+
+  // 4. 彻底重写小号创建：自动寻找空余编号（ALT1 ~ ALT4），绝不重复覆盖
+  AccountGate.createAltAccount = function() {
+    const reg = this.loadRegistry();
+    const keys = Object.keys(reg);
+    if (keys.length >= this.MAX_ALTS) {
+      return alert(`每台设备最多拥有 ${this.MAX_ALTS} 个永久账号（1个主号 + ${this.MAX_ALTS - 1} 个小号）！`);
+    }
+
+    let nextSlot = 1;
+    while (reg[this.makeUID(nextSlot)] && nextSlot < 20) {
+      nextSlot++;
+    }
+    const newUid = this.makeUID(nextSlot);
+    const rawName = (document.getElementById("new-alt-nick")?.value || "").trim();
+    const nick = rawName ? rawName.slice(0, 12) : `演武小号#${nextSlot}`;
+
+    reg[newUid] = {
+      accountUid: newUid,
+      accountSlot: nextSlot,
+      nickname: nick,
+      equippedTitle: "初入演武场",
+      unlockedTitles: ["初入演武场"],
+      gold: 500,
+      diamonds: 50,
+      rankStars: 0,
+      rankPoints: 0,
+      peakPoints: 0,
+      peakEnergy: 0,
+      creditScore: 100,
+      creditExp: 0,
+      ownedSkins: [],
+      equippedSkins: {},
+      weaponProf: {},
+      weaponPerfLogs: {},
+      friends: [],
+      bag: { rank_bonus_card: 0, rank_protect_card: 0 }
+    };
+    this.saveRegistry(reg);
+    this.openLoginScreen();
+  };
+
+  // 5. 彻底重写账号删除：只删小号，不触发重建，删完瞬间刷新列表
+  AccountGate.deleteAccount = function(uid) {
+    const mainUid = this.makeUID(0);
+    if (uid === mainUid) {
+      return alert("⛔ 本机主账号受永久保护，不可删除！");
+    }
+
+    const reg = this.loadRegistry();
+    const target = reg[uid];
+    if (!target) {
+      this.openLoginScreen();
+      return;
+    }
+
+    const ok = confirm(`⚠️ 确定要永久删除小号【${target.nickname}】（UID: ${uid}）吗？\n删除后该小号所有段位、信誉分与资产将永久清空！`);
+    if (!ok) return;
+
+    delete reg[uid];
+    this.saveRegistry(reg);
+
+    if (localStorage.getItem(this.ACTIVE_KEY) === uid) {
+      localStorage.setItem(this.ACTIVE_KEY, mainUid);
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🗑️ 已永久删除小号【${target.nickname}】！`);
+    }
+    this.openLoginScreen();
+  };
+
+  // 立即执行一次清洗并刷新登录界面（若正在显示）
+  AccountGate.loadRegistry();
+  if (document.getElementById("account-login-gate")) {
+    AccountGate.openLoginScreen();
+  }
+})();
+</script>
 
 </body>
 </html>
