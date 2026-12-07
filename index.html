@@ -18228,6 +18228,374 @@ SeasonHoloCard.hide = function() {
   }, true);
 })();
 </script>
+<script>
+/* ==========================================================================
+   1. 跨设备全服账号自动上报 & 远程封禁/随时解封实时信令总线
+   ========================================================================== */
+const CrossDeviceAccountSync = {
+  CLOUD_CACHE_KEY: "GE_V10_CLOUD_ALL_ACCOUNTS_V1",
+  client: null,
+  timer: null,
+
+  getDeviceTag() {
+    const ua = navigator.userAgent || "";
+    if (/iPad/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "📱 iPad端";
+    if (/iPhone|Android|Mobile/i.test(ua)) return "📱 移动端";
+    return "💻 PC端";
+  },
+
+  loadCloudCache() {
+    try { return JSON.parse(localStorage.getItem(this.CLOUD_CACHE_KEY) || "{}"); } catch (e) { return {}; }
+  },
+
+  saveCloudCache(map) {
+    try { localStorage.setItem(this.CLOUD_CACHE_KEY, JSON.stringify(map)); } catch (e) {}
+  },
+
+  // 启动跨设备信令同步：所有设备上报自身档案；Creator PC 收集全服账号并下发远程裁决
+  init() {
+    if (typeof mqtt === "undefined") return;
+    if (this.client) return;
+
+    const myClientId = "ge_sync_" + Math.random().toString(16).slice(2, 10);
+    this.client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+      clientId: myClientId,
+      clean: true
+    });
+
+    this.client.on("connect", () => {
+      // 1. 造物主 PC 订阅全服账号档案同步频道，收集所有设备上报的账号数据
+      if (typeof CreatorConsole !== "undefined" && CreatorConsole.hasPermission && CreatorConsole.hasPermission()) {
+        this.client.subscribe("gods_epoch_v10/cloud_accounts/report");
+        // 广播一次全服点名，让当前在线的 iPad 等设备立刻上报最新数据
+        this.client.publish("gods_epoch_v10/cloud_accounts/poll", JSON.stringify({ ts: Date.now() }));
+      }
+
+      // 2. 所有设备订阅点名频道与本设备账号专属仲裁频道
+      this.client.subscribe("gods_epoch_v10/cloud_accounts/poll");
+      this.subscribeMyAccountsArbitration();
+      this.publishMyAccountSnapshot();
+    });
+
+    this.client.on("message", (topic, payload) => {
+      try {
+        const msg = JSON.parse(payload.toString());
+
+        // 造物主 PC 收到其他设备发来的账号档案快照，存入全服名录
+        if (topic === "gods_epoch_v10/cloud_accounts/report" && msg.uid && msg.profile) {
+          const cache = this.loadCloudCache();
+          // 保留造物主本地已设定的最新封禁状态，防止被远端旧缓存覆盖
+          const existingBan = cache[msg.uid]?.isBanned;
+          const existingReason = cache[msg.uid]?.banReason;
+          cache[msg.uid] = {
+            ...msg.profile,
+            deviceTag: msg.deviceTag || "🌐 远端设备",
+            lastSeenTs: Date.now(),
+            isBanned: existingBan !== undefined ? existingBan : Boolean(msg.profile.isBanned),
+            banReason: existingBan ? existingReason : (msg.profile.banReason || "")
+          };
+          this.saveCloudCache(cache);
+          return;
+        }
+
+        // 收到造物主点名，立刻上报本机所有账号档案
+        if (topic === "gods_epoch_v10/cloud_accounts/poll") {
+          this.publishMyAccountSnapshot();
+          return;
+        }
+
+        // 收到针对本机某账号的远程封禁 / 随时解封仲裁指令
+        if (topic.startsWith("gods_epoch_v10/cloud_accounts/cmd/") && msg.uid) {
+          this.handleRemoteCommand(msg);
+        }
+      } catch (e) {}
+    });
+
+    clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      this.subscribeMyAccountsArbitration();
+      this.publishMyAccountSnapshot();
+    }, 8000);
+  },
+
+  subscribeMyAccountsArbitration() {
+    if (!this.client || !this.client.connected || typeof AccountGate === "undefined") return;
+    const reg = AccountGate.loadRegistry();
+    Object.keys(reg).forEach(uid => {
+      if (uid && uid !== "undefined") {
+        this.client.subscribe(`gods_epoch_v10/cloud_accounts/cmd/${uid}`, { qos: 1 });
+      }
+    });
+  },
+
+  // 向造物主同步通道发送本机所有账号的最新数据快照
+  publishMyAccountSnapshot() {
+    if (!this.client || !this.client.connected || typeof AccountGate === "undefined") return;
+    const reg = AccountGate.loadRegistry();
+    const devTag = this.getDeviceTag();
+
+    Object.values(reg).forEach(acc => {
+      if (!acc || !acc.accountUid || acc.accountUid === "undefined") return;
+      this.client.publish("gods_epoch_v10/cloud_accounts/report", JSON.stringify({
+        uid: acc.accountUid,
+        deviceTag: devTag,
+        profile: {
+          accountUid: acc.accountUid,
+          accountSlot: acc.accountSlot || 0,
+          nickname: acc.nickname || "诸神行者",
+          rankStars: acc.rankStars || 0,
+          rankPoints: acc.rankPoints || 0,
+          peakPoints: acc.peakPoints || 0,
+          peakEnergy: acc.peakEnergy || 0,
+          creditScore: acc.creditScore ?? 100,
+          creditExp: acc.creditExp ?? 0,
+          gold: acc.gold || 0,
+          diamonds: acc.diamonds || 0,
+          ownedSkins: Array.isArray(acc.ownedSkins) ? acc.ownedSkins : [],
+          weaponPerfLogs: acc.weaponPerfLogs || {},
+          matchHistory: Array.isArray(acc.matchHistory) ? acc.matchHistory.slice(0, 30) : [],
+          isBanned: Boolean(acc.isBanned),
+          banReason: acc.banReason || ""
+        }
+      }));
+    });
+  },
+
+  // 远端设备收到封禁/解封指令后的本地执行逻辑
+  handleRemoteCommand(msg) {
+    if (typeof AccountGate === "undefined") return;
+    const reg = AccountGate.loadRegistry();
+    const target = reg[msg.uid];
+    if (!target) return;
+
+    if (msg.action === "BAN") {
+      target.isBanned = true;
+      target.banReason = msg.reason || "违反诸神演武竞技秩序（造物主远程封禁）";
+      target.bannedAt = Date.now();
+      AccountGate.saveRegistry(reg);
+
+      if (DeviceProfile.data?.accountUid === msg.uid) {
+        DeviceProfile.data.isBanned = true;
+        DeviceProfile.data.banReason = target.banReason;
+        DeviceProfile.save();
+        AccountGate.openLoginScreen();
+        alert(`🚫 你的账号【${target.nickname}】已被造物主远程封禁！\n原因：${target.banReason}`);
+      }
+    } else if (msg.action === "UNBAN") {
+      target.isBanned = false;
+      delete target.banReason;
+      delete target.bannedAt;
+      AccountGate.saveRegistry(reg);
+
+      if (DeviceProfile.data?.accountUid === msg.uid) {
+        DeviceProfile.data.isBanned = false;
+        DeviceProfile.save();
+      }
+      if (document.getElementById("account-login-gate")) {
+        AccountGate.openLoginScreen();
+      }
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast(`🔓 你的账号【${target.nickname}】已被造物主远程解封！`);
+      }
+    }
+  },
+
+  // 造物主 PC 发送远程封禁 / 随时解封指令
+  sendRemoteArbitration(uid, action, reason = "") {
+    const cache = this.loadCloudCache();
+    if (cache[uid]) {
+      cache[uid].isBanned = (action === "BAN");
+      cache[uid].banReason = (action === "BAN") ? reason : "";
+      this.saveCloudCache(cache);
+    }
+    if (this.client && this.client.connected) {
+      this.client.publish(`gods_epoch_v10/cloud_accounts/cmd/${uid}`, JSON.stringify({
+        uid,
+        action,
+        reason,
+        ts: Date.now()
+      }), { qos: 1 });
+    }
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 升级 Creator 第二页：融合显示本机 + 所有跨设备账号（iPad/手机/其他PC）& 远程裁决
+   ========================================================================== */
+(function mergeCrossDeviceAccountsIntoCreator() {
+  if (typeof CreatorAccountManager === "undefined") return;
+
+  // 合并本机注册表与云端收集到的其他设备账号名录
+  function getMergedAllAccounts() {
+    const localReg = typeof AccountGate !== "undefined" ? AccountGate.loadRegistry() : {};
+    const cloudCache = CrossDeviceAccountSync.loadCloudCache();
+    const merged = {};
+
+    // 1. 先载入云端其他设备同步过来的账号
+    Object.keys(cloudCache).forEach(uid => {
+      if (uid && uid !== "undefined") {
+        merged[uid] = { ...cloudCache[uid], isRemote: !localReg[uid] };
+      }
+    });
+
+    // 2. 再载入本机最新账号（优先级最高）
+    const myDevTag = CrossDeviceAccountSync.getDeviceTag();
+    Object.keys(localReg).forEach(uid => {
+      if (uid && uid !== "undefined") {
+        merged[uid] = {
+          ...localReg[uid],
+          deviceTag: myDevTag + " (本机)",
+          lastSeenTs: Date.now(),
+          isRemote: false
+        };
+      }
+    });
+
+    return merged;
+  }
+
+  // 重写 Creator 第二页渲染器：支持跨设备全服账号展示、数据透视与远程封禁/解封
+  CreatorAccountManager.renderAccountsTab = function() {
+    const allMap = getMergedAllAccounts();
+    const list = Object.values(allMap).sort((a, b) => {
+      if (a.isRemote !== b.isRemote) return a.isRemote ? 1 : -1;
+      return (a.accountSlot || 0) - (b.accountSlot || 0);
+    });
+    const mainUid = typeof AccountGate !== "undefined" ? AccountGate.makeUID(0) : "";
+
+    let inspectHtml = "";
+    if (this.inspectingUid && allMap[this.inspectingUid]) {
+      const acc = allMap[this.inspectingUid];
+      const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(acc.rankStars || 0).fullTitle : `${acc.rankStars || 0}★`;
+      const pk = typeof RankConfig !== "undefined" ? RankConfig.parsePeak(acc.peakPoints || 0).title : "寄世蜉蝣";
+      const skinCount = Array.isArray(acc.ownedSkins) ? acc.ownedSkins.length : 0;
+      const matchCount = Array.isArray(acc.matchHistory) ? acc.matchHistory.length : 0;
+      const perfLogs = acc.weaponPerfLogs || {};
+      const wepEntries = Object.keys(perfLogs).map(w => {
+        const sum = (perfLogs[w] || []).reduce((s, x) => s + (Number(x.gain) || 0), 0);
+        return `<span style="padding:2px 8px;border-radius:6px;background:rgba(0,242,254,0.12);border:1px solid #00f2fe;font-size:11.5px;color:#e0f2fe;">${w}: <b>${Math.round(sum)}</b></span>`;
+      });
+
+      inspectHtml = `
+        <div style="margin-bottom:12px;padding:14px;border-radius:12px;background:rgba(15,23,42,0.96);border:1.5px solid #00f2fe;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+            <b style="color:#00f2fe;font-size:15px;">🔍 全服账号深度数据透视：【${acc.nickname}】 (${acc.accountUid}) · ${acc.deviceTag || ""}</b>
+            <button type="button" class="tab-btn" onclick="CreatorAccountManager.inspectingUid='';CreatorConsole.open()">收起详情 ✕</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;font-size:12.5px;color:#cbd5e1;">
+            <div>🏆 排位段位：<b style="color:#00f2fe;">${rk} (${acc.rankPoints || 0}/100)</b></div>
+            <div>👑 巅峰境界：<b style="color:#ff85a2;">${pk} (${acc.peakPoints || 0}分 / 能量${acc.peakEnergy || 0})</b></div>
+            <div>🛡️ 信誉状态：<b style="color:#2ecc71;">${acc.creditScore ?? 100} 分</b> (经验 ${acc.creditExp ?? 0})</div>
+            <div>💰 资产储备：<b style="color:#ffd700;">${acc.gold || 0} 金</b> / <b style="color:#38bdf8;">${acc.diamonds || 0} 钻</b></div>
+            <div>🎨 拥有皮肤：<b style="color:#e879f9;">${skinCount} 款</b></div>
+            <div>📜 战绩记录：<b style="color:#ffffff;">${matchCount} 场</b></div>
+          </div>
+          <div style="margin-top:8px;font-size:12px;color:#94a3b8;">
+            ⚔️ 武器表现分档案：${wepEntries.length ? wepEntries.join(" ") : "暂无武器表现分记录"}
+          </div>
+        </div>`;
+    }
+
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12px;color:#94a3b8;">
+        <span>🌐 已联通全服跨设备信令网（共收录 <b>${list.length}</b> 个本机与远端设备账号）</span>
+        <button type="button" class="tab-btn" style="border-color:#00f2fe;color:#00f2fe;"
+          onclick="if(CrossDeviceAccountSync.client?.connected){CrossDeviceAccountSync.client.publish('gods_epoch_v10/cloud_accounts/poll',JSON.stringify({ts:Date.now()}));Game.toast('📡 已向全服在线设备发送同步点名，请稍候刷新！');setTimeout(()=>CreatorConsole.open(),900);}">
+          🔄 立即拉取全服在线设备账号
+        </button>
+      </div>
+      ${inspectHtml}
+      <div style="max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+        ${list.map(acc => {
+          const isMain = acc.accountUid === mainUid;
+          const banned = Boolean(acc.isBanned);
+          const isOnline = acc.lastSeenTs && (Date.now() - acc.lastSeenTs < 25000);
+          const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(acc.rankStars || 0).fullTitle : "萤火 I · 0★";
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-radius:10px;background:rgba(15,23,42,0.92);border:1.5px solid ${banned ? "#ff4757" : (acc.isRemote ? "rgba(0,242,254,0.45)" : "rgba(255,215,0,0.35)")};flex-wrap:wrap;gap:8px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                  <span style="font-size:11px;padding:1px 6px;border-radius:4px;background:${isMain ? "rgba(255,215,0,0.2)" : "rgba(0,242,254,0.16)"};color:${isMain ? "#ffd700" : "#00f2fe"};">
+                    ${isMain ? "👑 造物主主号" : (acc.deviceTag || `⚔️ 小号 #${acc.accountSlot}`)}
+                  </span>
+                  <b style="color:#ffffff;font-size:15px;">${acc.nickname}</b>
+                  <span style="font-size:11px;color:#64748b;font-family:monospace;">${acc.accountUid}</span>
+                  <span style="font-size:11px;color:${isOnline ? "#2ecc71" : "#64748b"};">${isOnline ? "🟢 在线" : "⚪ 离线"}</span>
+                  ${banned ? `<span style="font-size:11px;padding:1px 7px;border-radius:4px;background:#ff4757;color:#ffffff;font-weight:900;">🚫 封禁中</span>` : ""}
+                </div>
+                <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                  段位：${rk} &nbsp;|&nbsp; 巅峰：${acc.peakPoints || 0}分 &nbsp;|&nbsp; 信誉：${acc.creditScore ?? 100}分 &nbsp;|&nbsp; 💰${acc.gold || 0} &nbsp;💎${acc.diamonds || 0}
+                  ${banned ? `<div style="color:#ff6b81;margin-top:2px;">封禁原因：${acc.banReason || "违规操作"}</div>` : ""}
+                </div>
+              </div>
+
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-cyan" style="padding:6px 12px;font-size:12px;" onclick="CreatorAccountManager.inspectingUid='${acc.accountUid}';CreatorConsole.open()">🔍 透视数据</button>
+                ${!isMain ? (
+                  banned
+                    ? `<button type="button" class="btn btn-gold" style="padding:6px 12px;font-size:12px;" onclick="CreatorAccountManager.unbanAnyAccount('${acc.accountUid}')">🔓 随时解封</button>`
+                    : `<button type="button" class="btn" style="padding:6px 12px;font-size:12px;background:rgba(255,71,87,0.2);border:1px solid #ff4757;color:#ff6b81;" onclick="CreatorAccountManager.banAnyAccount('${acc.accountUid}')">🚫 封禁账号</button>`
+                ) : ""}
+              </div>
+            </div>`;
+        }).join("")}
+      </div>`;
+  };
+
+  // 统一封禁方法（同时支持本机小号与跨设备 iPad/其他设备账号）
+  CreatorAccountManager.banAnyAccount = function(uid) {
+    const allMap = getMergedAllAccounts();
+    const target = allMap[uid];
+    if (!target) return;
+
+    const reason = prompt(`请输入对【${target.nickname}】（${uid}）的封禁原因：`, "违反诸神演武竞技秩序（造物主远程裁决）");
+    if (reason === null) return;
+    const cleanReason = reason.trim() || "违反诸神演武竞技秩序";
+
+    // 若在本机注册表中，同步本地封禁
+    const reg = AccountGate.loadRegistry();
+    if (reg[uid]) {
+      reg[uid].isBanned = true;
+      reg[uid].banReason = cleanReason;
+      reg[uid].bannedAt = Date.now();
+      AccountGate.saveRegistry(reg);
+    }
+
+    // 通过跨设备信令网更新全服名录并实时推送给远端设备
+    CrossDeviceAccountSync.sendRemoteArbitration(uid, "BAN", cleanReason);
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🚫 已对【${target.nickname}】下达全服封禁指令！`);
+    }
+    CreatorConsole.open();
+  };
+
+  // 统一随时解封方法（同时支持本机小号与跨设备 iPad/其他设备账号）
+  CreatorAccountManager.unbanAnyAccount = function(uid) {
+    const allMap = getMergedAllAccounts();
+    const target = allMap[uid];
+    if (!target) return;
+
+    const reg = AccountGate.loadRegistry();
+    if (reg[uid]) {
+      reg[uid].isBanned = false;
+      delete reg[uid].banReason;
+      delete reg[uid].bannedAt;
+      AccountGate.saveRegistry(reg);
+    }
+
+    CrossDeviceAccountSync.sendRemoteArbitration(uid, "UNBAN", "");
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🔓 已随时解除【${target.nickname}】的封禁状态！`);
+    }
+    CreatorConsole.open();
+  };
+
+  window.addEventListener("DOMContentLoaded", () => {
+    setTimeout(() => CrossDeviceAccountSync.init(), 300);
+  });
+})();
+</script>
 
 </body>
 </html>
