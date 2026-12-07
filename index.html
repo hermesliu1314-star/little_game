@@ -18149,6 +18149,85 @@ SeasonHoloCard.hide = function() {
   }, 1500);
 })();
 </script>
+<script>
+/* ==========================================================================
+   修复：全屏独立界面（赛季任务 / 战绩 / 兵器详情）一键返回演武大厅 & 消除重影叠字
+   ========================================================================== */
+(function fixFullscreenOverlaysCloseAndOverlap() {
+  // 1. 统一彻底关闭所有独立全屏覆盖层，恢复演武大厅清晰显示
+  window.CloseAllCustomScreens = function() {
+    const ids = ["screen-season-quests", "screen-match-history", "screen-weapon-detail"];
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.classList.remove("active", "ge-sq-open", "ge-mh-open", "ge-wd-open");
+        el.style.display = "none";
+      }
+    });
+    if (typeof SeasonHoloCard !== "undefined") SeasonHoloCard.hide();
+  };
+
+  // 2. 修复 SeasonQuestSystem.open：打开前先清空旧内容、禁止重复插入副标题叠字，并强制恢复 display:flex
+  if (typeof SeasonQuestSystem !== "undefined") {
+    const _cleanOpenSQ = SeasonQuestSystem.open.bind(SeasonQuestSystem);
+    SeasonQuestSystem.open = function() {
+      window.CloseAllCustomScreens();
+      _cleanOpenSQ();
+      const screen = document.getElementById("screen-season-quests");
+      if (screen) {
+        screen.style.display = "flex";
+        // 清理任何重复生成的 era-quote 叠字
+        const quotes = screen.querySelectorAll(".era-quote");
+        quotes.forEach((q, idx) => { if (idx > 0) q.remove(); });
+      }
+    };
+    SeasonQuestSystem.close = window.CloseAllCustomScreens;
+  }
+
+  // 3. 同步加固战绩界面与兵器详情页的打开与关闭
+  if (typeof MatchHistorySystem !== "undefined") {
+    const _cleanOpenMH = MatchHistorySystem.open.bind(MatchHistorySystem);
+    MatchHistorySystem.open = function() {
+      window.CloseAllCustomScreens();
+      _cleanOpenMH();
+      const screen = document.getElementById("screen-match-history");
+      if (screen) screen.style.display = "flex";
+    };
+    MatchHistorySystem.close = window.CloseAllCustomScreens;
+  }
+
+  if (typeof window.OpenSafeWeaponDetail === "function") {
+    const _cleanOpenWD = window.OpenSafeWeaponDetail;
+    window.OpenSafeWeaponDetail = function(wName) {
+      window.CloseAllCustomScreens();
+      _cleanOpenWD(wName);
+      const screen = document.getElementById("screen-weapon-detail");
+      if (screen) screen.style.display = "flex";
+    };
+  }
+
+  // 4. 最高优先级捕获所有“◀ 返回...”按钮以及顶部主导航切换点击，确保秒回演武大厅绝不卡死
+  document.addEventListener("click", function(e) {
+    const backBtn = e.target.closest("#screen-season-quests button, #screen-match-history button, #screen-weapon-detail button");
+    if (backBtn && (backBtn.textContent || "").includes("返回")) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      window.CloseAllCustomScreens();
+      if (typeof Game !== "undefined" && typeof Game.navTo === "function") {
+        Game.navTo("screen-menu");
+      }
+      return;
+    }
+
+    // 点击顶部主导航栏其他页面（如演武大厅、珍品典藏、皮肤工坊、武器信息等）时，自动收起独立覆盖层
+    const navBtn = e.target.closest("#global-navbar .nav-btn");
+    if (navBtn && navBtn.id !== "nav-btn-season-quests" && navBtn.id !== "nav-btn-history") {
+      window.CloseAllCustomScreens();
+    }
+  }, true);
+})();
+</script>
 
 </body>
 </html>
