@@ -19832,6 +19832,142 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底修复【🏆 成就与称号】佩戴称号与领取成就点失灵 + 植入赛季特效称号佩戴专柜
+   ========================================================================== */
+(function fixAchievementsAndTitlesSystem() {
+  // 1. 记录上一次的称号与成就点快照，避免保存时旧别名覆盖新修改的值
+  let lastSyncedTitle = "";
+  let lastSyncedAchPts = -1;
+
+  if (typeof window.NormalizeFullAccountFields === "function") {
+    const _prevNormAch = window.NormalizeFullAccountFields;
+    window.NormalizeFullAccountFields = function(obj, uid, slot) {
+      // 检测原版代码刚写入的新称号（title 或 equippedTitle 谁变了就以谁为准）
+      const t1 = obj?.title;
+      const t2 = obj?.equippedTitle;
+      let newestTitle = t2 || t1 || "初入演武场";
+      if (t1 && t1 !== lastSyncedTitle && t1 !== "undefined") {
+        newestTitle = t1;
+      } else if (t2 && t2 !== lastSyncedTitle && t2 !== "undefined") {
+        newestTitle = t2;
+      }
+
+      // 检测原版代码刚增加的成就点数（achPoints 或 points 谁变了就以谁为准）
+      const p1 = typeof obj?.achPoints === "number" ? obj.achPoints : -1;
+      const p2 = typeof obj?.points === "number" ? obj.points : -1;
+      let newestPts = Math.max(0, p1, p2);
+      if (p1 >= 0 && p1 !== lastSyncedAchPts) {
+        newestPts = p1;
+      } else if (p2 >= 0 && p2 !== lastSyncedAchPts) {
+        newestPts = p2;
+      }
+
+      obj.title = newestTitle;
+      obj.equippedTitle = newestTitle;
+      obj.achPoints = newestPts;
+      obj.points = newestPts;
+
+      const res = _prevNormAch(obj, uid, slot);
+      res.title = newestTitle;
+      res.equippedTitle = newestTitle;
+      res.achPoints = newestPts;
+      res.points = newestPts;
+      res.score = newestPts;
+      res.totalScore = newestPts;
+
+      lastSyncedTitle = newestTitle;
+      lastSyncedAchPts = newestPts;
+      return res;
+    };
+  }
+
+  // 2. 在【🏆 成就与称号】界面渲染时，自动解锁所有按钮并在顶部展示【赛季限定特效称号专柜】
+  function enhanceAchievementsAndTitlesView() {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const isAchPage = activeScreen.id.includes("ach") || activeScreen.id.includes("title") ||
+      (activeScreen.textContent || "").includes("成就") && (activeScreen.textContent || "").includes("称号");
+    if (!isAchPage) return;
+
+    // 解除卡片与按钮可能存在的误禁用
+    activeScreen.querySelectorAll(".card-3d").forEach(card => {
+      card.style.display = "";
+      card.style.opacity = "1";
+      card.style.pointerEvents = "auto";
+    });
+
+    // 注入本赛季已解锁的特效称号快捷佩戴栏
+    const d = DeviceProfile?.data || {};
+    const unlocked = Array.isArray(d.unlockedTitles) ? d.unlockedTitles : [];
+    const seasonUnlocked = unlocked.filter(t => /^S\d+[·•-]/i.test(t));
+
+    let shelf = activeScreen.querySelector("#ge-season-title-shelf");
+    if (!shelf) {
+      shelf = document.createElement("div");
+      shelf.id = "ge-season-title-shelf";
+      shelf.style.cssText = "margin:10px 0 14px;padding:12px 16px;border-radius:12px;background:rgba(15,23,42,0.92);border:1.5px solid #ffd700;";
+      const firstGrid = activeScreen.querySelector("#ach-grid, #title-grid, .grid-cards, .card-3d");
+      if (firstGrid) {
+        firstGrid.insertAdjacentElement("beforebegin", shelf);
+      } else {
+        activeScreen.prepend(shelf);
+      }
+    }
+
+    const curEq = d.title || d.equippedTitle || "初入演武场";
+    shelf.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <b style="color:#ffd700;font-size:14px;">🌌 赛季限定特效称号专柜（当前佩戴：${typeof window.FormatSeasonTitleHTML === "function" ? window.FormatSeasonTitleHTML(curEq) : `【${curEq}】`}）</b>
+        <span style="font-size:12px;color:#94a3b8;">共拥有 <b>${unlocked.length}</b> 个称号</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${seasonUnlocked.length ? seasonUnlocked.map(tName => {
+          const isEq = curEq === tName;
+          const styled = typeof window.FormatSeasonTitleHTML === "function" ? window.FormatSeasonTitleHTML(tName) : `【${tName}】`;
+          return `
+            <div style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:8px;background:rgba(12,18,34,0.95);border:1px solid ${isEq ? "#2ecc71" : "#ffd700"};">
+              ${styled}
+              <button type="button" class="tab-btn" style="padding:3px 10px;font-size:11.5px;${isEq ? "border-color:#2ecc71;color:#2ecc71;" : "border-color:#ffd700;color:#ffd700;"}"
+                onclick="window.EquipCustomSeasonTitle('${tName}')">${isEq ? "✔ 佩戴中" : "佩戴"}</button>
+            </div>`;
+        }).join("") : `<span style="font-size:12px;color:#64748b;">暂未解锁赛季限定特效称号，前往顶部【🔥 S1 · 微光初绽】或【🏆 赛季任务】达标即可领取！</span>`}
+      </div>
+    `;
+  }
+
+  // 一键佩戴赛季限定称号并立即刷新演武大厅与顶部栏
+  window.EquipCustomSeasonTitle = function(titleName) {
+    if (!titleName || typeof DeviceProfile === "undefined" || !DeviceProfile.data) return;
+    lastSyncedTitle = titleName;
+    DeviceProfile.data.title = titleName;
+    DeviceProfile.data.equippedTitle = titleName;
+    DeviceProfile.save();
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    if (typeof Game !== "undefined" && Game.toast) Game.toast(`👑 已成功佩戴赛季限定称号【${titleName}】！`);
+    enhanceAchievementsAndTitlesView();
+  };
+
+  // 点击顶部【成就与称号】或页面内标签时，确保先关闭全屏覆盖层再刷新成就与称号页
+  document.addEventListener("click", (e) => {
+    const navBtn = e.target.closest("#global-navbar .nav-btn");
+    if (navBtn && (navBtn.textContent || "").includes("成就")) {
+      if (typeof window.CloseAllCustomScreens === "function") window.CloseAllCustomScreens();
+      setTimeout(enhanceAchievementsAndTitlesView, 60);
+    } else if (e.target.closest(".screen.active button")) {
+      setTimeout(enhanceAchievementsAndTitlesView, 60);
+    }
+  });
+
+  window.addEventListener("DOMContentLoaded", () => {
+    if (DeviceProfile?.data) {
+      lastSyncedTitle = DeviceProfile.data.title || DeviceProfile.data.equippedTitle || "";
+      lastSyncedAchPts = DeviceProfile.data.achPoints ?? DeviceProfile.data.points ?? 0;
+    }
+  });
+})();
+</script>
 
 </body>
 </html>
