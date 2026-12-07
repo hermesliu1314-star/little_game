@@ -12888,6 +12888,54 @@ WeaponDetailView.renderBreakdown = function(ctxData) {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   Creator 专属权限锁：仅限指定 PC 硬件设备（HW-6B66248 / HW-6B66248-ALT1）访问
+   ========================================================================== */
+(function lockCreatorToOwnerPC() {
+  if (typeof CreatorConsole === "undefined") return;
+
+  const ALLOWED_PREFIX = "HW-6B66248";
+  const ALLOWED_EXACT  = "HW-6B66248-ALT1";
+
+  CreatorConsole.hasPermission = function() {
+    const isMobileOrPad = /iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (isMobileOrPad) return false;
+
+    const fp  = String(DeviceProfile?.fingerprint || "").toUpperCase();
+    const uid = String(DeviceProfile?.data?.accountUid || localStorage.getItem("GE_V10_CURRENT_UID") || "").toUpperCase();
+
+    return fp.startsWith(ALLOWED_PREFIX) || uid.startsWith(ALLOWED_PREFIX) || uid === ALLOWED_EXACT;
+  };
+
+  // 非本人 PC 设备直接隐藏并销毁 Creator 按钮
+  const _origMount = CreatorConsole.mountButton.bind(CreatorConsole);
+  CreatorConsole.mountButton = function() {
+    if (!this.hasPermission()) {
+      const btn = document.getElementById("nav-btn-creator");
+      if (btn) btn.remove();
+      return;
+    }
+    _origMount();
+  };
+
+  // 底层函数级拦截，防止其他设备通过控制台强行呼出后台
+  const _origOpen = CreatorConsole.open.bind(CreatorConsole);
+  CreatorConsole.open = function() {
+    if (!this.hasPermission()) {
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast("⛔ 访问被拒绝：仅限指定造物主 PC 设备使用！");
+      }
+      return;
+    }
+    _origOpen();
+  };
+
+  // 立即执行一次校验刷新状态
+  CreatorConsole.mountButton();
+})();
+</script>
 
 </body>
 </html>
