@@ -21707,6 +21707,194 @@ window.CreatorConsole = {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   直接写穿 localStorage 所有存档键 + 内存对象 + 强制刷新界面（彻底解决修改数值无效）
+   ========================================================================== */
+(function forceDirectStorageWriteForCreator() {
+  if (typeof CreatorV2 === "undefined") return;
+
+  function writeThroughAllLocalStorage(patch) {
+    // 1. 先直接更新当前内存中的 DeviceProfile.data（绕过可能覆盖字段的旧钩子）
+    if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+      Object.assign(DeviceProfile.data, patch);
+    }
+
+    // 2. 遍历浏览器 localStorage 中所有 JSON 对象存档，直接把新数值写进去
+    try {
+      const activeUid = DeviceProfile?.data?.accountUid || localStorage.getItem("GE_V10_CURRENT_UID") || "";
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || key === "GE_V10_VAULT_BLACKLIST") continue;
+        const raw = localStorage.getItem(key);
+        if (!raw || !raw.startsWith("{")) continue;
+
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object") continue;
+
+        // 如果是账号注册表对象（包含当前 activeUid 子对象）
+        if (activeUid && parsed[activeUid] && typeof parsed[activeUid] === "object") {
+          Object.assign(parsed[activeUid], patch);
+          localStorage.setItem(key, JSON.stringify(parsed));
+          continue;
+        }
+
+        // 如果是单份玩家存档对象（包含 gold / rankStars / nickname 等字段）
+        if ("gold" in parsed || "rankStars" in parsed || "nickname" in parsed || "peakPoints" in parsed) {
+          // 跳过明确属于其他小号的独立存档
+          if (activeUid && parsed.accountUid && parsed.accountUid !== activeUid) continue;
+          Object.assign(parsed, patch);
+          localStorage.setItem(key, JSON.stringify(parsed));
+        }
+      }
+    } catch (e) {}
+
+    // 3. 立即刷新顶部状态栏、演武大厅大徽章、信誉卡片与赛季任务徽标
+    if (typeof Game !== "undefined") {
+      if (typeof Game.syncTopBar === "function") Game.syncTopBar();
+      if (typeof Game.renderMenu === "function") { try { Game.renderMenu(); } catch (e) {} }
+    }
+    if (typeof BigEmblems !== "undefined" && typeof BigEmblems.renderHomeShowcase === "function") {
+      BigEmblems.renderHomeShowcase();
+    }
+    if (typeof CreditSystem !== "undefined" && typeof CreditSystem.renderHomeWidget === "function") {
+      CreditSystem.renderHomeWidget();
+    }
+    if (typeof SeasonQuestSystem !== "undefined" && typeof SeasonQuestSystem.syncTopBadge === "function") {
+      SeasonQuestSystem.syncTopBadge();
+    }
+  }
+
+  // 重写 CreatorV2 的数值应用按钮，确保输入框新值直接写穿底层存储
+  CreatorV2.applyRankAndPeak = function() {
+    const stars = Math.max(0, Math.floor(Number(document.getElementById("cv2-stars")?.value ?? 0)));
+    const rPts  = Math.max(0, Math.min(100, Math.floor(Number(document.getElementById("cv2-rpts")?.value ?? 0))));
+    const peak  = Math.max(0, Math.floor(Number(document.getElementById("cv2-peak")?.value ?? 0)));
+    const pEn   = Math.max(0, Math.min(2000, Math.floor(Number(document.getElementById("cv2-pen")?.value ?? 0))));
+
+    writeThroughAllLocalStorage({
+      rankStars: stars, stars: stars, rankStar: stars, totalStars: stars,
+      rankPoints: rPts, rPoints: rPts, rankPts: rPts, rp: rPts,
+      peakPoints: peak, peak: peak, peakScore: peak, peakPts: peak,
+      peakEnergy: pEn, energy: pEn
+    });
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`✔ 已强制写入并刷新：${stars}★ (${rPts}/100) · 巅峰 ${peak}分 (能量 ${pEn})！`);
+    }
+    this.open();
+  };
+
+  CreatorV2.applyCredit = function() {
+    const score = Math.max(0, Math.min(100, Math.floor(Number(document.getElementById("cv2-cred-score")?.value ?? 100))));
+    const exp   = Math.floor(Number(document.getElementById("cv2-cred-exp")?.value ?? 0));
+
+    writeThroughAllLocalStorage({
+      creditScore: score, credit: score,
+      creditExp: exp
+    });
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`✔ 已强制写入并刷新：信誉分 ${score} 分 · 经验 ${exp}！`);
+    }
+    this.open();
+  };
+
+  CreatorV2.addGoldAndDiamonds = function() {
+    const nextGold = (Number(DeviceProfile?.data?.gold) || 0) + 50000;
+    const nextDia  = (Number(DeviceProfile?.data?.diamonds) || 0) + 5000;
+
+    writeThroughAllLocalStorage({
+      gold: nextGold, coins: nextGold,
+      diamonds: nextDia, diamond: nextDia, gem: nextDia
+    });
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`💎 已到账 +50,000 金币 & +5,000 钻石（当前：${nextGold}金 / ${nextDia}钻）！`);
+    }
+  };
+})();
+</script>
+<script>
+/* ==========================================================================
+   终极直连修复：直接读写词法作用域 DeviceProfile.data（解决 window.DeviceProfile 为空导致未执行）
+   ========================================================================== */
+document.addEventListener("click", function(e) {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  const txt = (btn.textContent || "").trim();
+
+  // 1. 应用排位总星数、排位积分、巅峰分、巅峰能量
+  if (txt.includes("应用段位与巅峰数值")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    const s  = Math.max(0, Math.floor(Number(document.getElementById("cv2-stars")?.value ?? 0)));
+    const r  = Math.max(0, Math.min(100, Math.floor(Number(document.getElementById("cv2-rpts")?.value ?? 0))));
+    const p  = Math.max(0, Math.floor(Number(document.getElementById("cv2-peak")?.value ?? 0)));
+    const en = Math.max(0, Math.min(2000, Math.floor(Number(document.getElementById("cv2-pen")?.value ?? 0))));
+
+    if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+      DeviceProfile.data.rankStars  = s;
+      DeviceProfile.data.stars      = s;
+      DeviceProfile.data.rankPoints = r;
+      DeviceProfile.data.peakPoints = p;
+      DeviceProfile.data.peak       = p;
+      DeviceProfile.data.peakEnergy = en;
+      DeviceProfile.save();
+
+      // 同步写入账号注册表对应当前账号
+      if (typeof AccountGate !== "undefined" && DeviceProfile.data.accountUid) {
+        const reg = AccountGate.loadRegistry();
+        if (reg[DeviceProfile.data.accountUid]) {
+          Object.assign(reg[DeviceProfile.data.accountUid], DeviceProfile.data);
+          AccountGate.saveRegistry(reg);
+        }
+      }
+    }
+
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) BigEmblems.renderHomeShowcase();
+    if (typeof SeasonQuestSystem !== "undefined" && SeasonQuestSystem.syncTopBadge) SeasonQuestSystem.syncTopBadge();
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`✅ 已成功应用：总星数 ${s}★ (${r}/100) · 巅峰 ${p}分 (能量 ${en})！`);
+    }
+    if (typeof CreatorV2 !== "undefined") CreatorV2.open();
+    return;
+  }
+
+  // 2. 应用信誉分与信誉星级经验
+  if (txt.includes("应用信誉分与星级")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    const sc  = Math.max(0, Math.min(100, Math.floor(Number(document.getElementById("cv2-cred-score")?.value ?? 100))));
+    const exp = Math.floor(Number(document.getElementById("cv2-cred-exp")?.value ?? 0));
+
+    if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+      DeviceProfile.data.creditScore = sc;
+      DeviceProfile.data.credit      = sc;
+      DeviceProfile.data.creditExp   = exp;
+      DeviceProfile.save();
+
+      if (typeof AccountGate !== "undefined" && DeviceProfile.data.accountUid) {
+        const reg = AccountGate.loadRegistry();
+        if (reg[DeviceProfile.data.accountUid]) {
+          Object.assign(reg[DeviceProfile.data.accountUid], DeviceProfile.data);
+          AccountGate.saveRegistry(reg);
+        }
+      }
+    }
+
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    if (typeof CreditSystem !== "undefined" && CreditSystem.renderHomeWidget) CreditSystem.renderHomeWidget();
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`✅ 已成功应用信誉设置：信誉分 ${sc} 分 · 经验 ${exp}！`);
+    }
+    if (typeof CreatorV2 !== "undefined") CreatorV2.open();
+  }
+}, true);
+</script>
 
 </body>
 </html>
