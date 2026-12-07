@@ -19298,6 +19298,87 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底清理 Creator 后台残留的已删小号幽灵缓存 + 删除账号双端同步联动
+   ========================================================================== */
+(function fixGhostAccountInCreator() {
+  // 1. 彻底从云端缓存与本机注册表双重抹除指定账号
+  window.PurgeAccountCompletely = function(uid) {
+    if (!uid) return;
+    if (typeof AccountGate !== "undefined") {
+      const mainUid = AccountGate.makeUID(0);
+      if (uid === mainUid) {
+        return alert("⛔ 本机造物主主账号受永久保护，不可删除！");
+      }
+      const reg = AccountGate.loadRegistry();
+      if (reg[uid]) {
+        delete reg[uid];
+        AccountGate.saveRegistry(reg);
+      }
+    }
+
+    if (typeof CrossDeviceAccountSync !== "undefined") {
+      const cache = CrossDeviceAccountSync.loadCloudCache();
+      if (cache[uid]) {
+        delete cache[uid];
+        CrossDeviceAccountSync.saveCloudCache(cache);
+      }
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🗑️ 已从 Creator 名录与缓存中彻底清除账号（${uid}）！`);
+    }
+    if (typeof CreatorConsole !== "undefined") CreatorConsole.open();
+  };
+
+  // 2. 联动：在登录界面删除小号时，同步把该小号从 Creator 云端缓存里一并抹除
+  if (typeof AccountGate !== "undefined" && typeof AccountGate.deleteAccount === "function") {
+    const _prevDelAcc = AccountGate.deleteAccount.bind(AccountGate);
+    AccountGate.deleteAccount = function(uid) {
+      _prevDelAcc(uid);
+      const latestReg = this.loadRegistry();
+      if (!latestReg[uid] && typeof CrossDeviceAccountSync !== "undefined") {
+        const cache = CrossDeviceAccountSync.loadCloudCache();
+        if (cache[uid]) {
+          delete cache[uid];
+          CrossDeviceAccountSync.saveCloudCache(cache);
+        }
+      }
+    };
+  }
+
+  // 3. 在 Creator 第二页的每个非主账号卡片上挂载【🗑️ 彻底清除】按钮，一键清掉残留幽灵号
+  if (typeof CreatorAccountManager !== "undefined") {
+    const _prevRenderAccs = CreatorAccountManager.renderAccountsTab.bind(CreatorAccountManager);
+    CreatorAccountManager.renderAccountsTab = function() {
+      const html = _prevRenderAccs();
+      const wrap = document.createElement("div");
+      wrap.innerHTML = html;
+      const mainUid = typeof AccountGate !== "undefined" ? AccountGate.makeUID(0) : "";
+
+      wrap.querySelectorAll("button[onclick*='inspectingUid']").forEach(btn => {
+        const m = (btn.getAttribute("onclick") || "").match(/inspectingUid='([^']+)'/);
+        const uid = m ? m[1] : "";
+        if (uid && uid !== mainUid && !btn.parentElement.querySelector(".btn-purge-ghost")) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-purge-ghost";
+          delBtn.style.cssText = "padding:6px 10px;font-size:12px;background:rgba(127,29,29,0.45);border:1px solid #ef4444;color:#fca5a5;";
+          delBtn.textContent = "🗑️ 彻底清除";
+          delBtn.onclick = () => {
+            if (confirm(`确定要从 Creator 名录中彻底清除该账号记录（${uid}）吗？`)) {
+              window.PurgeAccountCompletely(uid);
+            }
+          };
+          btn.parentElement.appendChild(delBtn);
+        }
+      });
+      return wrap.innerHTML;
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
