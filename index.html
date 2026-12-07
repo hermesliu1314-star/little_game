@@ -21895,6 +21895,42 @@ document.addEventListener("click", function(e) {
   }
 }, true);
 </script>
+<script>
+/* ==========================================================================
+   彻底封杀旧版第一个小Creator弹窗，顶部按钮与所有入口100%直达唯一新版 CreatorV2
+   ========================================================================== */
+(function killOldCreatorPopupForever() {
+  if (typeof CreatorV2 === "undefined") return;
+
+  // 1. 彻底接管顶部导航栏的【👑 Creator】按钮，阻止它再触发旧版小弹窗
+  const navCreatorBtn = document.getElementById("nav-btn-creator");
+  if (navCreatorBtn) {
+    navCreatorBtn.removeAttribute("onclick");
+    navCreatorBtn.onclick = function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      CreatorV2.open();
+    };
+  }
+
+  // 2. 全局最高优先级捕获任何指向 Creator 的点击，直接打开唯一的 CreatorV2
+  document.addEventListener("click", function(e) {
+    const btn = e.target.closest("#nav-btn-creator, [data-open-creator]");
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    CreatorV2.open();
+  }, true);
+
+  // 3. 覆盖一切旧名称引用，确保任何地方调用都只开 CreatorV2
+  window.CreatorConsole = {
+    hasPermission: () => CreatorV2.hasPermission(),
+    open: () => CreatorV2.open(),
+    mountButton: () => {}
+  };
+})();
+</script>
 
 </body>
 </html>
