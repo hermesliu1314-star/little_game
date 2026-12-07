@@ -19021,6 +19021,183 @@ window.addEventListener("DOMContentLoaded", () => {
   setTimeout(() => FairPlayAgreementModal.checkAndPrompt(), 200);
 });
 </script>
+<script>
+/* ==========================================================================
+   跨设备主号救援补丁：1. 自动扫描本地残留快照抢救数据  2. Creator 远程直发修复档案
+   ========================================================================== */
+(function installCrossDeviceAccountRescue() {
+  // 1. 启动时自动扫描当前设备 localStorage 中的所有历史残存数据，抢救未丢失的最高进度
+  function autoSalvageLocalLeftovers() {
+    if (typeof AccountGate === "undefined") return;
+    const reg = AccountGate.loadRegistry();
+    const mainUid = AccountGate.makeUID(0);
+    const mainAcc = reg[mainUid];
+    if (!mainAcc) return;
+
+    let bestGold = Number(mainAcc.gold || 0);
+    let bestDia  = Number(mainAcc.diamonds || 0);
+    let bestStar = Number(mainAcc.rankStars || 0);
+    let bestPeak = Number(mainAcc.peakPoints || 0);
+    let bestSkins = new Set(Array.isArray(mainAcc.ownedSkins) ? mainAcc.ownedSkins : []);
+    let bestProf = { ...(mainAcc.weaponProf || {}) };
+    let salvaged = false;
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k === "GE_V10_CLOUD_ALL_ACCOUNTS_V1") continue;
+        const raw = localStorage.getItem(k);
+        if (!raw || !raw.startsWith("{")) continue;
+        const obj = JSON.parse(raw);
+        if (!obj || typeof obj !== "object") continue;
+
+        // 跳过明确属于小号的数据，只提取主号或无槽位标记的历史旧存档
+        if (typeof obj.accountSlot === "number" && obj.accountSlot > 0) continue;
+
+        if (typeof obj.gold === "number" && obj.gold > bestGold) { bestGold = obj.gold; salvaged = true; }
+        if (typeof obj.diamonds === "number" && obj.diamonds > bestDia) { bestDia = obj.diamonds; salvaged = true; }
+        if (typeof obj.rankStars === "number" && obj.rankStars > bestStar) { bestStar = obj.rankStars; salvaged = true; }
+        if (typeof obj.peakPoints === "number" && obj.peakPoints > bestPeak) { bestPeak = obj.peakPoints; salvaged = true; }
+        if (Array.isArray(obj.ownedSkins)) {
+          obj.ownedSkins.forEach(s => { if (!bestSkins.has(s)) { bestSkins.add(s); salvaged = true; } });
+        }
+        if (obj.weaponProf && typeof obj.weaponProf === "object") {
+          Object.keys(obj.weaponProf).forEach(w => {
+            if ((obj.weaponProf[w] || 0) > (bestProf[w] || 0)) {
+              bestProf[w] = obj.weaponProf[w];
+              salvaged = true;
+            }
+          });
+        }
+      }
+    } catch (e) {}
+
+    if (salvaged) {
+      mainAcc.gold = bestGold;
+      mainAcc.diamonds = bestDia;
+      mainAcc.rankStars = bestStar;
+      mainAcc.peakPoints = bestPeak;
+      mainAcc.ownedSkins = Array.from(bestSkins);
+      mainAcc.weaponProf = bestProf;
+      reg[mainUid] = mainAcc;
+      AccountGate.saveRegistry(reg);
+
+      if (typeof DeviceProfile !== "undefined" && DeviceProfile.data?.accountUid === mainUid) {
+        Object.assign(DeviceProfile.data, mainAcc);
+        DeviceProfile.save();
+        if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+      }
+    }
+  }
+
+  // 2. 造物主远程直发修复档案弹窗（专门用于给 iPad 等跨设备主号补回段位、巅峰分与金币钻石）
+  window.CreatorRemoteRepairAccount = function(uid) {
+    const cloud = typeof CrossDeviceAccountSync !== "undefined" ? CrossDeviceAccountSync.loadCloudCache() : {};
+    const localReg = typeof AccountGate !== "undefined" ? AccountGate.loadRegistry() : {};
+    const acc = localReg[uid] || cloud[uid];
+    if (!acc) return alert("未找到该账号档案！");
+
+    const newStars = prompt(`【远程修复：${acc.nickname} (${uid})】\n请输入要恢复的排位总星数（如 93 为曜阳0星）：`, acc.rankStars || 0);
+    if (newStars === null) return;
+    const newPeak = prompt(`请输入要恢复的巅峰对决积分：`, acc.peakPoints || 0);
+    if (newPeak === null) return;
+    const newGold = prompt(`请输入要恢复的金币数量：`, acc.gold || 10000);
+    if (newGold === null) return;
+    const newDia = prompt(`请输入要恢复的钻石数量：`, acc.diamonds || 1000);
+    if (newDia === null) return;
+
+    const patchData = {
+      rankStars: Math.max(0, Number(newStars) || 0),
+      peakPoints: Math.max(0, Number(newPeak) || 0),
+      gold: Math.max(0, Number(newGold) || 0),
+      diamonds: Math.max(0, Number(newDia) || 0)
+    };
+
+    // 同步更新本机与云端名录
+    if (localReg[uid]) {
+      Object.assign(localReg[uid], patchData);
+      AccountGate.saveRegistry(localReg);
+    }
+    if (cloud[uid]) {
+      Object.assign(cloud[uid], patchData);
+      CrossDeviceAccountSync.saveCloudCache(cloud);
+    }
+    if (typeof DeviceProfile !== "undefined" && DeviceProfile.data?.accountUid === uid) {
+      Object.assign(DeviceProfile.data, patchData);
+      DeviceProfile.save();
+      if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    }
+
+    // 通过跨设备信令信道实时发送修复数据包给远端设备（iPad）
+    if (typeof CrossDeviceAccountSync !== "undefined" && CrossDeviceAccountSync.client?.connected) {
+      CrossDeviceAccountSync.client.publish(`gods_epoch_v10/cloud_accounts/cmd/${uid}`, JSON.stringify({
+        uid,
+        action: "REPAIR_PROFILE",
+        patch: patchData,
+        ts: Date.now()
+      }), { qos: 1 });
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🛠️ 已向【${acc.nickname}】发送远程档案修复数据包！`);
+    }
+    if (typeof CreatorConsole !== "undefined") CreatorConsole.open();
+  };
+
+  // 3. 远端设备（iPad）收到 REPAIR_PROFILE 指令后立即覆盖修复本地主号并刷新顶部栏
+  if (typeof CrossDeviceAccountSync !== "undefined") {
+    const _prevHandle = CrossDeviceAccountSync.handleRemoteCommand.bind(CrossDeviceAccountSync);
+    CrossDeviceAccountSync.handleRemoteCommand = function(msg) {
+      if (msg.action === "REPAIR_PROFILE" && msg.patch && typeof AccountGate !== "undefined") {
+        const reg = AccountGate.loadRegistry();
+        if (reg[msg.uid]) {
+          Object.assign(reg[msg.uid], msg.patch);
+          AccountGate.saveRegistry(reg);
+          if (DeviceProfile.data?.accountUid === msg.uid) {
+            Object.assign(DeviceProfile.data, msg.patch);
+            DeviceProfile.save();
+            if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+            if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) BigEmblems.renderHomeShowcase();
+          }
+          if (typeof Game !== "undefined" && Game.toast) {
+            Game.toast("🛠️ 造物主已为你远程修复并恢复了账号段位与资产数据！");
+          }
+        }
+        return;
+      }
+      _prevHandle(msg);
+    };
+  }
+
+  // 4. 在 Creator 第二页每张账号卡片上挂载【🛠️ 修复数据】快捷按钮
+  if (typeof CreatorAccountManager !== "undefined") {
+    const _prevRenderTab = CreatorAccountManager.renderAccountsTab.bind(CreatorAccountManager);
+    CreatorAccountManager.renderAccountsTab = function() {
+      const html = _prevRenderTab();
+      const wrap = document.createElement("div");
+      wrap.innerHTML = html;
+      wrap.querySelectorAll("button[onclick*='inspectingUid']").forEach(btn => {
+        const m = (btn.getAttribute("onclick") || "").match(/inspectingUid='([^']+)'/);
+        const uid = m ? m[1] : "";
+        if (uid && !btn.parentElement.querySelector(".btn-remote-repair")) {
+          const repBtn = document.createElement("button");
+          repBtn.type = "button";
+          repBtn.className = "btn btn-purple btn-remote-repair";
+          repBtn.style.cssText = "padding:6px 12px;font-size:12px;";
+          repBtn.textContent = "🛠️ 修复数据";
+          repBtn.onclick = () => window.CreatorRemoteRepairAccount(uid);
+          btn.parentElement.insertBefore(repBtn, btn.nextSibling);
+        }
+      });
+      return wrap.innerHTML;
+    };
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    autoSalvageLocalLeftovers();
+  });
+})();
+</script>
 
 </body>
 </html>
