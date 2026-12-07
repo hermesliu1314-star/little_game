@@ -21464,6 +21464,141 @@ window.CreatorConsole = {
   mountButton: () => {}
 };
 </script>
+<script>
+/* ==========================================================================
+   自动探测老代码底层数据结构 + Creator 修改数值全量同步引擎
+   ========================================================================== */
+(function syncCreatorToLegacyEngine() {
+  // 1. 深度同步所有新老代码可能使用的存储对象与字段名
+  function pushToAllLegacyStores(patch) {
+    const targets = [];
+    if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) targets.push(DeviceProfile.data);
+    if (typeof Game !== "undefined" && Game.player) targets.push(Game.player);
+    if (typeof Game !== "undefined" && Game.data) targets.push(Game.data);
+    if (typeof PlayerData !== "undefined" && PlayerData) targets.push(PlayerData);
+    if (typeof saveData !== "undefined" && saveData) targets.push(saveData);
+    if (typeof userData !== "undefined" && userData) targets.push(userData);
+
+    // 额外扫描 window 下包含 gold / rankStars / stars 字段的存档对象
+    try {
+      Object.keys(window).forEach(k => {
+        if (k === "localStorage" || k === "sessionStorage" || k === "location" || k === "document") return;
+        const v = window[k];
+        if (v && typeof v === "object" && !v.nodeType && (typeof v.gold === "number" || typeof v.rankStars === "number" || typeof v.stars === "number")) {
+          if (!targets.includes(v)) targets.push(v);
+        }
+      });
+    } catch (e) {}
+
+    targets.forEach(obj => {
+      if (typeof patch.stars === "number") {
+        obj.rankStars = patch.stars;
+        obj.stars = patch.stars;
+        obj.rankStar = patch.stars;
+        obj.star = patch.stars;
+        obj.totalStars = patch.stars;
+      }
+      if (typeof patch.rPts === "number") {
+        obj.rankPoints = patch.rPts;
+        obj.rPoints = patch.rPts;
+        obj.rankPts = patch.rPts;
+        obj.rp = patch.rPts;
+      }
+      if (typeof patch.peak === "number") {
+        obj.peakPoints = patch.peak;
+        obj.peak = patch.peak;
+        obj.peakScore = patch.peak;
+        obj.peakPts = patch.peak;
+      }
+      if (typeof patch.pEn === "number") {
+        obj.peakEnergy = patch.pEn;
+        obj.energy = patch.pEn;
+      }
+      if (typeof patch.credScore === "number") {
+        obj.creditScore = patch.credScore;
+        obj.credit = patch.credScore;
+      }
+      if (typeof patch.credExp === "number") {
+        obj.creditExp = patch.credExp;
+      }
+      if (typeof patch.gold === "number") {
+        obj.gold = patch.gold;
+        obj.coins = patch.gold;
+      }
+      if (typeof patch.diamonds === "number") {
+        obj.diamonds = patch.diamonds;
+        obj.diamond = patch.diamonds;
+        obj.gem = patch.diamonds;
+      }
+    });
+
+    // 同步写入当前账号在 AccountGate 注册表中的持久存档
+    if (typeof AccountGate !== "undefined" && DeviceProfile?.data?.accountUid) {
+      const uid = DeviceProfile.data.accountUid;
+      const reg = AccountGate.loadRegistry();
+      if (reg[uid]) {
+        Object.assign(reg[uid], DeviceProfile.data);
+        AccountGate.saveRegistry(reg);
+      }
+    }
+
+    // 触发所有新老保存与界面刷新钩子
+    if (typeof DeviceProfile !== "undefined" && typeof DeviceProfile.save === "function") DeviceProfile.save();
+    if (typeof saveGame === "function") { try { saveGame(); } catch (e) {} }
+    if (typeof Game !== "undefined") {
+      if (typeof Game.save === "function") { try { Game.save(); } catch (e) {} }
+      if (typeof Game.syncTopBar === "function") Game.syncTopBar();
+      if (typeof Game.updateUI === "function") { try { Game.updateUI(); } catch (e) {} }
+      if (typeof Game.renderMenu === "function") { try { Game.renderMenu(); } catch (e) {} }
+    }
+    if (typeof BigEmblems !== "undefined" && typeof BigEmblems.renderHomeShowcase === "function") {
+      BigEmblems.renderHomeShowcase();
+    }
+    if (typeof CreditSystem !== "undefined" && typeof CreditSystem.renderHomeWidget === "function") {
+      CreditSystem.renderHomeWidget();
+    }
+    if (typeof SeasonQuestSystem !== "undefined" && typeof SeasonQuestSystem.syncTopBadge === "function") {
+      SeasonQuestSystem.syncTopBadge();
+    }
+  }
+
+  // 2. 接管 CreatorV2 的数值应用按钮，确保输入框数值 100% 写入新老全库
+  if (typeof CreatorV2 !== "undefined") {
+    CreatorV2.applyRankAndPeak = function() {
+      const stars = Math.max(0, Math.floor(Number(document.getElementById("cv2-stars")?.value ?? 0)));
+      const rPts  = Math.max(0, Math.min(100, Math.floor(Number(document.getElementById("cv2-rpts")?.value ?? 0))));
+      const peak  = Math.max(0, Math.floor(Number(document.getElementById("cv2-peak")?.value ?? 0)));
+      const pEn   = Math.max(0, Math.min(2000, Math.floor(Number(document.getElementById("cv2-pen")?.value ?? 0))));
+
+      pushToAllLegacyStores({ stars, rPts, peak, pEn });
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast(`✔ 已同步全库段位与巅峰：${stars}★ (${rPts}/100) · 巅峰 ${peak}分 (能量 ${pEn})！`);
+      }
+      this.open();
+    };
+
+    CreatorV2.applyCredit = function() {
+      const credScore = Math.max(0, Math.min(100, Math.floor(Number(document.getElementById("cv2-cred-score")?.value ?? 100))));
+      const credExp   = Math.floor(Number(document.getElementById("cv2-cred-exp")?.value ?? 0));
+
+      pushToAllLegacyStores({ credScore, credExp });
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast(`✔ 已同步全库信誉：信誉分 ${credScore} 分 · 经验 ${credExp}！`);
+      }
+      this.open();
+    };
+
+    CreatorV2.addGoldAndDiamonds = function() {
+      const curG = Number(DeviceProfile?.data?.gold || 0) + 50000;
+      const curD = Number(DeviceProfile?.data?.diamonds || 0) + 5000;
+      pushToAllLegacyStores({ gold: curG, diamonds: curD });
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast(`💎 已全库注入 +50,000 金币 & +5,000 钻石！`);
+      }
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
