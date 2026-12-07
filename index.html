@@ -15560,6 +15560,341 @@ const WeaponGridCleanPager = {
   });
 })();
 </script>
+<style>
+/* 用最高权重选择器彻底覆盖原版 6 列布局，强制变为宽敞舒适的 3 列大卡片网格 */
+body .screen.active .weapons-grid,
+body .screen.active #weapon-grid,
+body .screen.active #weapon-info-grid,
+body .screen.active .ge-clean-grid {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 18px !important;
+  width: 100% !important;
+  padding: 12px 4px !important;
+}
+
+/* 隐藏未被当前分页选中的卡片，彻底杜绝16张全挤在一屏 */
+body .screen.active .card-3d.ge-page-hidden {
+  display: none !important;
+}
+
+/* 保证每张武器卡片内部垂直舒展排布，按钮绝不遮挡顶部标题 */
+body .screen.active .card-3d.ge-page-shown {
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  min-height: 215px !important;
+  padding: 16px !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   彻底收口补丁：清空所有旧版重叠按钮 + 3列宽敞真分页 + 100%可点详情页
+   ========================================================================== */
+(function finalWeaponPageFix() {
+  let curPage = 1;
+  const PER_PAGE = 6;
+  const KNOWN_WEAPONS = [
+    "寂灭星陨刃", "灭世·太古混沌龙神", "神罚·天罚诸神黄昏", "太初·始祖创世神话终焉之刃",
+    "过载爆破", "终焉创世", "双枪", "小龙", "大龙", "噬魂", "陨星", "圣剑", "刀", "枪", "雷"
+  ];
+
+  function renderCleanWeaponScreen(targetPage) {
+    if (typeof targetPage === "number") curPage = targetPage;
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+
+    const isWeaponPage = activeScreen.id.includes("weapon") ||
+      (activeScreen.textContent || "").includes("武器信息与战力精通殿堂");
+    if (!isWeaponPage) return;
+
+    const cards = Array.from(activeScreen.querySelectorAll(".card-3d")).filter(c => !c.closest("#modal-universal"));
+    if (!cards.length) return;
+
+    const grid = cards[0].parentElement;
+    if (grid) grid.classList.add("ge-clean-grid");
+
+    // 1. 彻底清除每张卡片内所有历史残留的重复详情按钮（无论放在顶部还是底部，全部清零）
+    cards.forEach(card => {
+      card.querySelectorAll("button").forEach(b => {
+        if ((b.textContent || "").includes("真实评分详解")) {
+          b.remove();
+        }
+      });
+
+      // 识别并锁定兵器名
+      if (!card.dataset.geWeapon) {
+        const txt = card.innerText || "";
+        card.dataset.geWeapon = KNOWN_WEAPONS.find(w => txt.includes(w)) || "刀";
+      }
+      const wName = card.dataset.geWeapon;
+
+      // 2. 在卡片最末尾重新生成唯一 1 枚金色大按钮，保证位于最底部绝不遮挡任何文字
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-real-perf-detail";
+      btn.dataset.geWeapon = wName;
+      btn.style.cssText = "display:block;width:100%;margin-top:12px;padding:9px 12px;border-radius:8px;border:1.5px solid #ffd700;background:linear-gradient(90deg,rgba(255,215,0,0.22),rgba(0,242,254,0.16));color:#ffd700;font-weight:900;font-size:13px;cursor:pointer;pointer-events:auto;opacity:1;";
+      btn.textContent = "📊 真实评分详解 >>";
+      btn.onclick = function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof WeaponDetailView !== "undefined") {
+          WeaponDetailView.open(wName);
+        }
+      };
+      card.appendChild(btn);
+    });
+
+    // 3. 严格执行分页显隐（通过 CSS 类名控制，绝不被内联样式覆盖）
+    const totalPages = Math.max(1, Math.ceil(cards.length / PER_PAGE));
+    if (curPage > totalPages) curPage = totalPages;
+    if (curPage < 1) curPage = 1;
+
+    const start = (curPage - 1) * PER_PAGE;
+    const end = start + PER_PAGE;
+
+    cards.forEach((card, idx) => {
+      if (idx >= start && idx < end) {
+        card.classList.remove("ge-page-hidden");
+        card.classList.add("ge-page-shown");
+      } else {
+        card.classList.remove("ge-page-shown");
+        card.classList.add("ge-page-hidden");
+      }
+    });
+
+    // 4. 更新底部唯一翻页控制条（清理旧版重复翻页条）
+    activeScreen.querySelectorAll("#weapon-clean-pager, .uni-pager-bar").forEach(el => el.remove());
+    const pager = document.createElement("div");
+    pager.id = "weapon-clean-pager";
+    pager.style.cssText = "display:flex;justify-content:center;align-items:center;gap:18px;margin:16px 0 8px;padding:12px;border-top:1px solid rgba(255,215,0,0.28);";
+    pager.innerHTML = `
+      <button type="button" class="btn" id="ge-wp-prev" style="padding:8px 20px;font-size:13.5px;" ${curPage <= 1 ? "disabled" : ""}>◀ 上一页</button>
+      <span style="font-size:14px;font-weight:900;color:#ffd700;">第 ${curPage} / ${totalPages} 页（每页 ${PER_PAGE} 把 · 共 ${cards.length} 把神兵）</span>
+      <button type="button" class="btn btn-cyan" id="ge-wp-next" style="padding:8px 20px;font-size:13.5px;" ${curPage >= totalPages ? "disabled" : ""}>下一页 ▶</button>
+    `;
+    grid.insertAdjacentElement("afterend", pager);
+
+    document.getElementById("ge-wp-prev")?.addEventListener("click", () => renderCleanWeaponScreen(curPage - 1));
+    document.getElementById("ge-wp-next")?.addEventListener("click", () => renderCleanWeaponScreen(curPage + 1));
+
+    if (typeof RealScorePalette !== "undefined") {
+      RealScorePalette.colorizeAllVisible();
+    }
+  }
+
+  // 监听顶部导航及分类标签（全部 / 基础武器 / 融合神兵）切换，重置到第 1 页并重新渲染
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#global-navbar .nav-btn") || (e.target.closest(".screen.active .tab-btn") && !e.target.closest(".card-3d"))) {
+      setTimeout(() => renderCleanWeaponScreen(1), 50);
+    }
+  });
+
+  window.addEventListener("DOMContentLoaded", () => {
+    setTimeout(() => renderCleanWeaponScreen(1), 150);
+  });
+})();
+</script>
+<style>
+#screen-weapon-detail.ge-wd-open {
+  display: flex !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 99999 !important;
+  background: radial-gradient(circle at 50% 25%, rgba(16, 26, 52, 0.99), rgba(4, 7, 15, 0.99)) !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  padding: 20px 16px !important;
+  overflow-y: auto !important;
+  backdrop-filter: blur(18px) !important;
+}
+</style>
+
+<script>
+window.OpenSafeWeaponDetail = function(weaponName) {
+  weaponName = (weaponName || "刀").trim();
+
+  let screen = document.getElementById("screen-weapon-detail");
+  if (!screen) {
+    screen = document.createElement("section");
+    screen.id = "screen-weapon-detail";
+    document.body.appendChild(screen);
+  }
+
+  const d = (typeof DeviceProfile !== "undefined" && DeviceProfile.data) ? DeviceProfile.data : {};
+  const profVal = Number(d.weaponProf?.[weaponName] || 0);
+  const profInfo = (typeof ProficiencySystem !== "undefined" && typeof ProficiencySystem.parse === "function")
+    ? ProficiencySystem.parse(profVal)
+    : { title: "沉睡未醒", col: "#e2e8f0", lv: 0 };
+
+  const totalStars = Number(d.rankStars || 0);
+  const peakPts = Number(d.peakPoints || 0);
+  const rk = (typeof RankConfig !== "undefined" && typeof RankConfig.parseRank === "function")
+    ? RankConfig.parseRank(totalStars)
+    : { fullTitle: "萤火 I · 0★" };
+  const pk = (typeof RankConfig !== "undefined" && typeof RankConfig.parsePeak === "function")
+    ? RankConfig.parsePeak(peakPts)
+    : { title: "寄世蜉蝣", col: "#94a3b8" };
+
+  const rankedBaseCap = (typeof PerfScoreSystem !== "undefined" && typeof PerfScoreSystem.getRankedBaseCap === "function")
+    ? PerfScoreSystem.getRankedBaseCap(totalStars)
+    : 5000;
+  const peakMult = (typeof PerfScoreSystem !== "undefined" && typeof PerfScoreSystem.getPeakCapMultiplier === "function")
+    ? PerfScoreSystem.getPeakCapMultiplier(peakPts)
+    : (1 + Math.floor(peakPts / 100) * 0.05);
+  const peakPct = Math.round(peakMult * 100);
+  const finalMaxCap = Math.floor(rankedBaseCap * peakMult);
+
+  const logs = Array.isArray(d.weaponPerfLogs?.[weaponName]) ? d.weaponPerfLogs[weaponName].slice() : [];
+  const curPerf = Math.min(finalMaxCap, Math.max(0, Math.round(logs.reduce((s, it) => s + (Number(it.gain) || 0), 0))));
+  const fixedPeakBonus = Math.min(1.0, peakPts * 0.0001);
+  const fixedPeakPctStr = (fixedPeakBonus * 100).toFixed(2);
+  const totalRealScore = Math.round(curPerf * (1 + fixedPeakBonus));
+
+  const scoreHtml = (typeof RealScorePalette !== "undefined" && typeof RealScorePalette.formatHTML === "function")
+    ? RealScorePalette.formatHTML(totalRealScore, "")
+    : `<span style="color:#ffd700;">${totalRealScore}</span>`;
+
+  const matchCount = logs.length;
+  const avgScore = matchCount > 0 ? (logs.reduce((s, it) => s + Number(it.score || 0), 0) / matchCount).toFixed(1) : "暂无对局";
+  const sortedLogs = logs.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+  const pruneCount = Math.round(sortedLogs.length * 0.10);
+  const fillPct = Math.min(100, Math.round((curPerf / Math.max(1, finalMaxCap)) * 100));
+  const profSvg = (typeof ProficiencySystem !== "undefined" && typeof ProficiencySystem.getSVG === "function")
+    ? ProficiencySystem.getSVG(profInfo.lv)
+    : "";
+
+  screen.innerHTML = `
+    <div style="width:min(860px, 96vw);display:flex;flex-direction:column;gap:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid rgba(255,215,0,0.38);padding-bottom:10px;flex-wrap:wrap;gap:10px;">
+        <button type="button" class="btn btn-cyan" id="btn-close-wd-safe" style="padding:8px 16px;font-weight:900;">◀ 返回兵器总览</button>
+        <div style="text-align:center;">
+          <div style="font-size:11px;color:#94a3b8;letter-spacing:2px;">神兵谱 · 王者荣耀式荣耀战力档案</div>
+          <h2 style="color:#ffd700;font-size:22px;margin:2px 0;">⚔️ 【${weaponName}】真实评分详解</h2>
+        </div>
+        <span class="prof-badge" style="color:${profInfo.col};border-color:${profInfo.col};display:inline-flex;align-items:center;gap:6px;padding:4px 10px;">
+          ${profSvg}<span>${profInfo.title} (${profVal})</span>
+        </span>
+      </div>
+
+      <div style="padding:16px 20px;border-radius:14px;background:radial-gradient(circle at 50% 0%, rgba(255,215,0,0.16), rgba(12,18,34,0.96));border:1.5px solid #ffd700;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="font-size:12px;color:#94a3b8;">当前总真实评分（含固定巅峰加成）</div>
+            <div style="font-size:36px;font-weight:900;line-height:1.15;margin-top:4px;">
+              ${scoreHtml} <span style="font-size:13px;color:#00f2fe;font-weight:700;">战力分</span>
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:13px;color:#cbd5e1;">本周有效参战：<b style="color:#ffffff;">${matchCount}</b> 场</div>
+            <div style="font-size:13px;color:#cbd5e1;margin-top:4px;">场均数字评分：<b style="color:#ff85a2;">${avgScore}</b> ${matchCount > 0 ? "/ 18.0" : ""}</div>
+          </div>
+        </div>
+        <div style="margin-top:14px;">
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px;">
+            <span style="color:#e2e8f0;">当前武器表现分：<b style="color:#00f2fe;font-size:15px;">${curPerf}</b> / <b style="color:#ffd700;">${finalMaxCap}</b>（实时总上限）</span>
+            <span style="color:#ffd700;font-weight:900;">${fillPct}%</span>
+          </div>
+          <div style="width:100%;height:11px;border-radius:999px;background:#050811;border:1px solid #334155;overflow:hidden;">
+            <div style="height:100%;width:${fillPct}%;background:linear-gradient(90deg,#00f2fe,#ffd700,#ff007f);box-shadow:0 0 12px #ffd700;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="safe-wd-sub-slot"></div>
+    </div>`;
+
+  if (typeof window.RenderSafeWeaponSubCards === "function") {
+    window.RenderSafeWeaponSubCards({ rankedBaseCap, rk, peakPct, peakMult, pk, peakPts, fixedPeakPctStr, sortedLogs, pruneCount });
+  }
+
+  screen.classList.add("active", "ge-wd-open");
+  document.getElementById("btn-close-wd-safe")?.addEventListener("click", () => {
+    screen.classList.remove("active", "ge-wd-open");
+  });
+};
+</script>
+<script>
+window.RenderSafeWeaponSubCards = function(ctx) {
+  const slot = document.getElementById("safe-wd-sub-slot");
+  if (!slot) return;
+  const { rankedBaseCap, rk, peakPct, peakMult, pk, peakPts, fixedPeakPctStr, sortedLogs, pruneCount } = ctx;
+
+  slot.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:14px;">
+      <div style="padding:14px;border-radius:12px;background:rgba(12,18,34,0.92);border:1px solid rgba(0,242,254,0.35);">
+        <div style="font-size:12px;color:#00f2fe;font-weight:900;">① 排位大段位基础上限</div>
+        <div style="font-size:21px;font-weight:900;color:#ffffff;margin:4px 0;">${rankedBaseCap} <span style="font-size:12px;color:#94a3b8;">/ 6400 封顶</span></div>
+        <div style="font-size:11.5px;color:#94a3b8;line-height:1.55;">
+          当前段位：<b style="color:#00f2fe;">${rk.fullTitle}</b><br>
+          规则：初始 5000，每升 1 个大段位 +200（至曜阳 50 星截止）
+        </div>
+      </div>
+
+      <div style="padding:14px;border-radius:12px;background:rgba(12,18,34,0.92);border:1px solid rgba(255,133,162,0.35);">
+        <div style="font-size:12px;color:#ff85a2;font-weight:900;">② 巅峰对决上限百分比系数</div>
+        <div style="font-size:21px;font-weight:900;color:#ffd700;margin:4px 0;">${peakPct}% <span style="font-size:12px;color:#94a3b8;">(×${peakMult.toFixed(2)})</span></div>
+        <div style="font-size:11.5px;color:#94a3b8;line-height:1.55;">
+          当前巅峰：<b style="color:${pk.col};">${pk.title} (${peakPts}分)</b><br>
+          规则：初始 100%，巅峰分每上升 100 分上限 +5%
+        </div>
+      </div>
+
+      <div style="padding:14px;border-radius:12px;background:rgba(12,18,34,0.92);border:1px solid rgba(46,204,113,0.35);">
+        <div style="font-size:12px;color:#2ecc71;font-weight:900;">③ 固定巅峰永久加成</div>
+        <div style="font-size:21px;font-weight:900;color:#2ecc71;margin:4px 0;">+${fixedPeakPctStr}%</div>
+        <div style="font-size:11.5px;color:#94a3b8;line-height:1.55;">
+          由当前巅峰积分直接提供的永久战力乘区加成（永不随周清衰减）
+        </div>
+      </div>
+    </div>
+
+    <div style="padding:14px 16px;border-radius:12px;background:rgba(12,18,34,0.92);border:1px solid rgba(255,215,0,0.28);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+        <b style="color:#ffd700;font-size:14px;">📜 本周评分场次记录（每周自动清空最低 10% · 四舍五入）</b>
+        <span style="font-size:12px;color:#ff9f43;">下周一预计清理最低评分场次：<b>${pruneCount}</b> 场</span>
+      </div>
+
+      <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
+        ${sortedLogs.length ? sortedLogs.map((item, idx) => {
+          const tier = (typeof RatingEngine !== "undefined" && RatingEngine.scoreToGrade)
+            ? RatingEngine.scoreToGrade(item.score || 0)
+            : { grade: "A", col: "#2ecc71" };
+          const willPrune = pruneCount > 0 && idx >= (sortedLogs.length - pruneCount);
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 12px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid ${willPrune ? "#ff4757" : "#1e293b"};">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span style="color:#64748b;font-size:12px;">#${idx + 1}</span>
+                <b style="color:${tier.col};font-size:14px;">${Number(item.score || 0).toFixed(1)} 分 (${tier.grade})</b>
+                ${willPrune ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:rgba(255,71,87,0.2);color:#ff6b81;">⚠️ 最低10%待周清</span>` : ""}
+              </div>
+              <b style="color:#2ecc71;font-size:13px;">+${item.gain} 表现分</b>
+            </div>`;
+        }).join("") : `<div style="text-align:center;padding:18px;color:#64748b;font-size:13px;">该兵器本周尚无表现分记录，快去参与排位或巅峰对决积累吧！</div>`}
+      </div>
+    </div>`;
+};
+
+if (typeof WeaponDetailView !== "undefined") {
+  WeaponDetailView.open = window.OpenSafeWeaponDetail;
+}
+
+document.addEventListener("click", function(e) {
+  const btn = e.target.closest(".btn-real-perf-detail, .btn-modal-perf-detail, .btn-wep-detail");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+
+  const card = btn.closest(".card-3d");
+  const wName = btn.dataset.geWeapon || card?.dataset.geWeapon || "刀";
+  window.OpenSafeWeaponDetail(wName);
+}, true);
+</script>
 
 </body>
 </html>
