@@ -20741,6 +20741,71 @@ window.BuildFull200AchievementsList = function() {
   };
 })();
 </script>
+<style>
+/* 1. 渲染层永久屏蔽已被全新殿堂替代的旧版成就与称号容器，彻底杜绝1毫秒闪屏 */
+#screen-ach,
+#screen-achievements,
+#screen-titles {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   精准防闪烁路由拦截器：仅接管已被重写的旧模块，其余核心游戏逻辑 100% 原样放行
+   ========================================================================== */
+(function installAntiFlickerRouter() {
+  // 明确列出已被全新系统替代的旧页面 ID（精准点名，绝不波及战斗/商店/武器等页面）
+  const REPLACED_SCREENS = new Set(["screen-ach", "screen-achievements", "screen-titles"]);
+
+  // 1. 拦截 Game.navTo：精准识别目标页面，命中旧成就/称号则直接跳转新殿堂
+  if (typeof Game !== "undefined" && typeof Game.navTo === "function") {
+    const _origNavTo = Game.navTo.bind(Game);
+    Game.navTo = function(screenId, ...args) {
+      if (REPLACED_SCREENS.has(screenId)) {
+        if (typeof GodsAchTitleSystem !== "undefined" && typeof GodsAchTitleSystem.open === "function") {
+          GodsAchTitleSystem.open();
+        }
+        return; // 直接阻断旧界面激活，零闪烁
+      }
+      // 其余所有正常游戏页面原样执行
+      return _origNavTo(screenId, ...args);
+    };
+  }
+
+  // 2. 防止打开 Creator 独立后台时旧版 #modal-universal 闪现一帧灰框
+  if (typeof CreatorConsole !== "undefined" && typeof CreatorConsole.open === "function") {
+    const _antiFlickerCreator = CreatorConsole.open.bind(CreatorConsole);
+    CreatorConsole.open = function(...args) {
+      const oldModal = document.getElementById("modal-universal");
+      if (oldModal) oldModal.style.visibility = "hidden";
+      _antiFlickerCreator(...args);
+      if (oldModal) {
+        oldModal.classList.remove("open");
+        oldModal.style.display = "none";
+        oldModal.style.visibility = "";
+      }
+    };
+  }
+
+  // 3. 消除刷新页面时“先闪一下演武大厅、再跳登录殿堂”的瞬间视觉跳动
+  try {
+    const rawSnap = localStorage.getItem("GE_V10_HF_MATCH_SNAP");
+    let hasBattleSnap = false;
+    if (rawSnap) {
+      const snap = JSON.parse(rawSnap);
+      if (snap && snap.token && (Date.now() - snap.ts <= 10 * 60 * 1000)) {
+        hasBattleSnap = true;
+      }
+    }
+    if (!hasBattleSnap && typeof AccountGate !== "undefined" && typeof AccountGate.openLoginScreen === "function") {
+      AccountGate.openLoginScreen();
+    }
+  } catch (e) {}
+})();
+</script>
 
 </body>
 </html>
