@@ -15209,6 +15209,202 @@ if (typeof Game !== "undefined" && Game.syncTopBar) {
   Game.syncTopBar();
 }
 </script>
+<style>
+/* 强制武器总览与各大网格在所有设备上保持宽敞舒适间距，彻底杜绝6列挤压 */
+.ge-clean-grid {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)) !important;
+  gap: 16px !important;
+  width: 100% !important;
+  padding: 8px 4px !important;
+}
+.ge-clean-grid > .card-3d {
+  min-height: 195px !important;
+  padding: 16px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  position: relative !important;
+}
+.btn-real-perf-detail {
+  display: block !important;
+  width: 100% !important;
+  margin-top: 10px !important;
+  padding: 9px 12px !important;
+  border-radius: 8px !important;
+  border: 1.5px solid #ffd700 !important;
+  background: linear-gradient(90deg, rgba(255,215,0,0.22), rgba(0,242,254,0.16)) !important;
+  color: #ffd700 !important;
+  font-size: 13px !important;
+  font-weight: 900 !important;
+  cursor: pointer !important;
+  pointer-events: auto !important;
+  opacity: 1 !important;
+  position: relative !important;
+  z-index: 10 !important;
+}
+.btn-real-perf-detail:hover {
+  background: rgba(255,215,0,0.35) !important;
+  transform: translateY(-1px);
+}
+</style>
+
+<script>
+/* ==========================================================================
+   1. 武器总览强力去拥挤（覆写6列内联样式为3列宽敞网格 + 独立6张/页翻页器）
+   ========================================================================== */
+const WeaponGridCleanPager = {
+  page: 1,
+  perPage: 6,
+
+  applyLayoutAndPagination() {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const isWeaponPage = activeScreen.id.includes("weapon") ||
+      (activeScreen.textContent || "").includes("武器信息与战力精通殿堂");
+    if (!isWeaponPage) return;
+
+    // 找到包含武器卡片的父级网格容器，强行移除其内联 6 列 style 限制
+    const firstCard = activeScreen.querySelector(".card-3d");
+    if (!firstCard || !firstCard.parentElement) return;
+    const grid = firstCard.parentElement;
+    grid.classList.add("ge-clean-grid");
+    grid.style.gridTemplateColumns = "repeat(auto-fill, minmax(310px, 1fr))";
+    grid.style.gap = "16px";
+
+    const cards = Array.from(grid.querySelectorAll(":scope > .card-3d"));
+    const totalPages = Math.max(1, Math.ceil(cards.length / this.perPage));
+    if (this.page > totalPages) this.page = totalPages;
+    if (this.page < 1) this.page = 1;
+
+    const start = (this.page - 1) * this.perPage;
+    const end = start + this.perPage;
+
+    cards.forEach((card, idx) => {
+      card.style.display = (idx >= start && idx < end) ? "flex" : "none";
+      // 隐藏右上角空的 NO.x 灰色小占位框，保持视觉清爽
+      card.querySelectorAll("span, div").forEach(el => {
+        if (el.children.length === 0 && /^NO\.\d+$/i.test((el.textContent || "").trim())) {
+          el.style.display = "none";
+        }
+      });
+    });
+
+    // 在网格正下方挂载专属宽大翻页栏
+    let pager = activeScreen.querySelector("#weapon-clean-pager");
+    if (!pager) {
+      pager = document.createElement("div");
+      pager.id = "weapon-clean-pager";
+      pager.style.cssText = "display:flex;justify-content:center;align-items:center;gap:16px;margin:14px 0 8px;padding:10px;border-top:1px solid rgba(255,215,0,0.25);";
+      grid.insertAdjacentElement("afterend", pager);
+    }
+
+    pager.innerHTML = `
+      <button class="btn" style="padding:8px 18px;font-size:13px;" ${this.page <= 1 ? "disabled" : ""}
+        onclick="WeaponGridCleanPager.go(-1)">◀ 上一页</button>
+      <span style="font-size:14px;font-weight:900;color:#ffd700;">第 ${this.page} / ${totalPages} 页（每页 ${this.perPage} 把 · 共 ${cards.length} 把神兵）</span>
+      <button class="btn btn-cyan" style="padding:8px 18px;font-size:13px;" ${this.page >= totalPages ? "disabled" : ""}
+        onclick="WeaponGridCleanPager.go(1)">下一页 ▶</button>
+    `;
+  },
+
+  go(delta) {
+    this.page += delta;
+    this.applyLayoutAndPagination();
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 最高优先级捕获级点击调度（彻底解决按钮点不动）+ 统一兼容总线
+   ========================================================================== */
+(function installReliableDetailClickAndBus() {
+  // 建立统一防冲突补丁总线，确保后续所有增量代码按队列安全挂接、互不覆盖破坏
+  window.GE_Bus = window.GE_Bus || {
+    hooks: {},
+    on(event, fn) {
+      if (!this.hooks[event]) this.hooks[event] = [];
+      this.hooks[event].push(fn);
+    },
+    emit(event, payload) {
+      (this.hooks[event] || []).forEach(fn => {
+        try { fn(payload); } catch (e) { console.warn("[GE_Bus]", event, e); }
+      });
+    }
+  };
+
+  function getWeaponNameSafely(card) {
+    if (!card) return "刀";
+    // 优先匹配卡片内的武器大标题（排除熟练度与说明文字）
+    const knownWeapons = ["刀", "枪", "双枪", "小龙", "大龙", "雷", "过载爆破", "噬魂", "陨星", "圣剑", "终焉创世", "寂灭星陨刃", "灭世·太古混沌龙神", "神罚·天罚诸神黄昏", "太初·始祖创世神话终焉之刃"];
+    const text = card.innerText || "";
+    // 先匹配长名称（融合神兵），再匹配短名称（基础武器）
+    const sorted = knownWeapons.slice().sort((a, b) => b.length - a.length);
+    for (const w of sorted) {
+      if (text.includes(w)) return w;
+    }
+    const lines = text.split("\n").map(s => s.trim()).filter(Boolean);
+    return lines[1] || lines[0] || "刀";
+  }
+
+  function ensureEveryWeaponCardHasActiveButton() {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const isWeaponPage = activeScreen.id.includes("weapon") ||
+      (activeScreen.textContent || "").includes("武器信息与战力精通殿堂");
+    if (!isWeaponPage) return;
+
+    activeScreen.querySelectorAll(".card-3d").forEach(card => {
+      if (card.closest("#modal-universal")) return;
+      const wName = getWeaponNameSafely(card);
+      card.dataset.geWeapon = wName;
+
+      let btn = card.querySelector(".btn-real-perf-detail");
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-real-perf-detail";
+        btn.textContent = "📊 真实评分详解 >>";
+        card.appendChild(btn);
+      }
+      // 强制解除任何误加的 disabled 或灰暗锁定状态
+      btn.disabled = false;
+      btn.removeAttribute("disabled");
+      btn.dataset.geWeapon = wName;
+    });
+
+    if (typeof WeaponGridCleanPager !== "undefined") {
+      WeaponGridCleanPager.applyLayoutAndPagination();
+    }
+  }
+
+  // 使用捕获阶段 (capture: true) 在所有原版弹窗事件之前优先响应【真实评分详解】点击！
+  document.addEventListener("click", function(e) {
+    const detailBtn = e.target.closest(".btn-real-perf-detail, .btn-modal-perf-detail");
+    if (!detailBtn) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+
+    const card = detailBtn.closest(".card-3d");
+    const wName = detailBtn.dataset.geWeapon || card?.dataset.geWeapon || getWeaponNameSafely(card);
+
+    if (typeof Game !== "undefined" && typeof Game.closeModals === "function") {
+      Game.closeModals();
+    }
+    if (typeof WeaponDetailView !== "undefined" && typeof WeaponDetailView.open === "function") {
+      WeaponDetailView.open(wName);
+    }
+  }, true);
+
+  window.addEventListener("DOMContentLoaded", () => {
+    ensureEveryWeaponCardHasActiveButton();
+    const obs = new MutationObserver(() => ensureEveryWeaponCardHasActiveButton());
+    obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  });
+})();
+</script>
 
 </body>
 </html>
