@@ -20153,6 +20153,113 @@ window.addEventListener("DOMContentLoaded", () => {
   }, false);
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底独立接管【🏆 成就与称号】：直接响应成就领奖与称号佩戴（100%脱离失效旧代码）
+   ========================================================================== */
+(function takeOverAchievementsAndTitlesUI() {
+  // 最高优先级捕获【🏆 成就与称号】页面内所有按钮点击，直接执行状态变更与即时刷新
+  document.addEventListener("click", function(e) {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const screenText = activeScreen.textContent || "";
+    const isAchOrTitleScreen = activeScreen.id.includes("ach") || activeScreen.id.includes("title") ||
+      (screenText.includes("成就") && screenText.includes("称号"));
+    if (!isAchOrTitleScreen) return;
+
+    const btn = e.target.closest("button");
+    if (!btn || btn.closest("#global-navbar") || btn.closest("#ge-season-title-shelf")) return;
+
+    const btnText = (btn.textContent || "").trim();
+    const card = btn.closest(".card-3d");
+    if (!card) return;
+
+    // 1. 接管【佩戴 / 装备称号】按钮
+    if (btnText.includes("佩戴") && !btnText.includes("佩戴中")) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+      // 提取当前卡片的称号名称
+      const lines = (card.innerText || "").split("\n").map(s => s.trim()).filter(Boolean);
+      const titleName = lines.find(l => !l.includes("佩戴") && !l.includes("已解锁") && !l.includes("达成") && l.length <= 20) || "初入演武场";
+
+      if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+        DeviceProfile.data.title = titleName;
+        DeviceProfile.data.equippedTitle = titleName;
+        if (!Array.isArray(DeviceProfile.data.unlockedTitles)) DeviceProfile.data.unlockedTitles = [];
+        if (!DeviceProfile.data.unlockedTitles.includes(titleName)) {
+          DeviceProfile.data.unlockedTitles.push(titleName);
+        }
+        DeviceProfile.save();
+      }
+
+      // 立即更新界面上所有卡片的“佩戴中 / 佩戴”按钮外观
+      activeScreen.querySelectorAll(".card-3d").forEach(c => {
+        const cBtn = Array.from(c.querySelectorAll("button")).find(b => (b.textContent || "").includes("佩戴"));
+        if (!cBtn) return;
+        if (c === card) {
+          cBtn.textContent = "✔ 佩戴中";
+          cBtn.style.borderColor = "#2ecc71";
+          cBtn.style.color = "#2ecc71";
+          cBtn.style.background = "rgba(46,204,113,0.16)";
+        } else {
+          cBtn.textContent = "佩戴";
+          cBtn.style.borderColor = "";
+          cBtn.style.color = "";
+          cBtn.style.background = "";
+        }
+      });
+
+      if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+      if (typeof Game !== "undefined" && Game.toast) Game.toast(`👑 已成功佩戴称号【${titleName}】！`);
+      return;
+    }
+
+    // 2. 接管【领取 / 领奖 / 领取成就】按钮
+    if ((btnText.includes("领取") || btnText.includes("领奖")) && !btnText.includes("已领取")) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+      const cText = card.innerText || "";
+      // 提取卡片上标注的成就点或金币奖励数值
+      const ptMatch = cText.match(/\+\s*(\d+)\s*(?:成就点|分|积分)/);
+      const goldMatch = cText.match(/\+\s*(\d+)\s*金/);
+      const diaMatch = cText.match(/\+\s*(\d+)\s*钻/);
+
+      const addPts = ptMatch ? Number(ptMatch[1]) : 10;
+      const addGold = goldMatch ? Number(goldMatch[1]) : 0;
+      const addDia = diaMatch ? Number(diaMatch[1]) : 0;
+
+      if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+        const d = DeviceProfile.data;
+        d.achPoints = (Number(d.achPoints) || 0) + addPts;
+        d.points = d.achPoints;
+        d.score = d.achPoints;
+        if (addGold > 0) d.gold = (Number(d.gold) || 0) + addGold;
+        if (addDia > 0) d.diamonds = (Number(d.diamonds) || 0) + addDia;
+
+        const achTitle = (cText.split("\n")[0] || "ach_" + Date.now()).trim();
+        if (!Array.isArray(d.claimedAch)) d.claimedAch = [];
+        if (!d.claimedAch.includes(achTitle)) d.claimedAch.push(achTitle);
+        DeviceProfile.save();
+      }
+
+      btn.textContent = "✔ 已领取";
+      btn.disabled = true;
+      btn.style.opacity = "0.6";
+      btn.style.borderColor = "#64748b";
+      btn.style.color = "#94a3b8";
+
+      if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast(`🎁 领取成功！获得 +${addPts} 成就点${addGold ? `、+${addGold} 金币` : ""}${addDia ? `、+${addDia} 钻石` : ""}！`);
+      }
+    }
+  }, true);
+})();
+</script>
 
 </body>
 </html>
