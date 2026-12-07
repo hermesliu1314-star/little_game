@@ -18596,6 +18596,431 @@ const CrossDeviceAccountSync = {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   紧急修复：封禁/解封后金币、钻石等字段变 undefined 的数据保护与自动修复补丁
+   ========================================================================== */
+(function fixBanUnbanDataLoss() {
+  // 1. 完整默认档案模板（防止任何字段读取时出现 undefined）
+  function sanitizeAccountProfile(raw, uid, slot = 0) {
+    const base = (raw && typeof raw === "object") ? { ...raw } : {};
+    return {
+      accountUid: uid || base.accountUid || "HW-DEFAULT-MAIN",
+      accountSlot: typeof base.accountSlot === "number" ? base.accountSlot : slot,
+      nickname: (base.nickname && base.nickname !== "undefined") ? base.nickname : "诸神行者",
+      equippedTitle: base.equippedTitle || "初入演武场",
+      unlockedTitles: Array.isArray(base.unlockedTitles) ? base.unlockedTitles : ["初入演武场"],
+      gold: typeof base.gold === "number" && !Number.isNaN(base.gold) ? base.gold : 500,
+      diamonds: typeof base.diamonds === "number" && !Number.isNaN(base.diamonds) ? base.diamonds : 50,
+      rankStars: typeof base.rankStars === "number" && !Number.isNaN(base.rankStars) ? base.rankStars : 0,
+      rankPoints: typeof base.rankPoints === "number" && !Number.isNaN(base.rankPoints) ? base.rankPoints : 0,
+      peakPoints: typeof base.peakPoints === "number" && !Number.isNaN(base.peakPoints) ? base.peakPoints : 0,
+      peakEnergy: typeof base.peakEnergy === "number" && !Number.isNaN(base.peakEnergy) ? base.peakEnergy : 0,
+      creditScore: typeof base.creditScore === "number" && !Number.isNaN(base.creditScore) ? base.creditScore : 100,
+      creditExp: typeof base.creditExp === "number" && !Number.isNaN(base.creditExp) ? base.creditExp : 0,
+      ownedSkins: Array.isArray(base.ownedSkins) ? base.ownedSkins : [],
+      equippedSkins: (base.equippedSkins && typeof base.equippedSkins === "object") ? base.equippedSkins : {},
+      weaponProf: (base.weaponProf && typeof base.weaponProf === "object") ? base.weaponProf : {},
+      weaponPerfLogs: (base.weaponPerfLogs && typeof base.weaponPerfLogs === "object") ? base.weaponPerfLogs : {},
+      friends: Array.isArray(base.friends) ? base.friends : [],
+      matchHistory: Array.isArray(base.matchHistory) ? base.matchHistory : [],
+      bag: (base.bag && typeof base.bag === "object") ? base.bag : { rank_bonus_card: 0, rank_protect_card: 0 },
+      peakSeasonNum: base.peakSeasonNum || 1,
+      peakSeasonHistory: Array.isArray(base.peakSeasonHistory) ? base.peakSeasonHistory : [],
+      seasonQuestState: base.seasonQuestState || { season: 1, claimed: [] },
+      isBanned: Boolean(base.isBanned),
+      isSevereBan: Boolean(base.isSevereBan),
+      banReason: base.banReason || "",
+      bannedAt: base.bannedAt || 0
+    };
+  }
+
+  // 2. 启动时立即清洗本机注册表与当前内存档案，修复所有已变成 undefined 的数字字段
+  if (typeof AccountGate !== "undefined") {
+    const reg = AccountGate.loadRegistry();
+    Object.keys(reg).forEach((uid, idx) => {
+      reg[uid] = sanitizeAccountProfile(reg[uid], uid, reg[uid]?.accountSlot ?? idx);
+    });
+    AccountGate.saveRegistry(reg);
+
+    // 3. 加固 loginAccount：登录加载时先清洗补全再写入 DeviceProfile.data，绝不丢失资产
+    const _safePrevLogin = AccountGate.loginAccount.bind(AccountGate);
+    AccountGate.loginAccount = function(uid) {
+      const latestReg = this.loadRegistry();
+      if (latestReg[uid]) {
+        latestReg[uid] = sanitizeAccountProfile(latestReg[uid], uid, latestReg[uid].accountSlot || 0);
+        this.saveRegistry(latestReg);
+      }
+      _safePrevLogin(uid);
+
+      if (typeof DeviceProfile !== "undefined" && DeviceProfile.data && latestReg[uid]) {
+        const cleanCopy = sanitizeAccountProfile(latestReg[uid], uid, latestReg[uid].accountSlot || 0);
+        Object.assign(DeviceProfile.data, cleanCopy);
+        DeviceProfile.save();
+        if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+      }
+    };
+  }
+
+  // 4. 修复远端封禁/解封接收器：仅更新 isBanned 状态，完整保留本机资产字段
+  if (typeof CrossDeviceAccountSync !== "undefined") {
+    CrossDeviceAccountSync.handleRemoteCommand = function(msg) {
+      if (typeof AccountGate === "undefined") return;
+      const reg = AccountGate.loadRegistry();
+      if (!reg[msg.uid]) return;
+
+      const safeAcc = sanitizeAccountProfile(reg[msg.uid], msg.uid, reg[msg.uid].accountSlot || 0);
+      if (msg.action === "BAN") {
+        safeAcc.isBanned = true;
+        safeAcc.banReason = msg.reason || "违反诸神演武竞技秩序（造物主远程封禁）";
+        safeAcc.bannedAt = Date.now();
+        reg[msg.uid] = safeAcc;
+        AccountGate.saveRegistry(reg);
+
+        if (DeviceProfile.data?.accountUid === msg.uid) {
+          Object.assign(DeviceProfile.data, safeAcc);
+          AccountGate.openLoginScreen();
+          alert(`🚫 你的账号【${safeAcc.nickname}】已被造物主远程封禁！\n原因：${safeAcc.banReason}`);
+        }
+      } else if (msg.action === "UNBAN") {
+        safeAcc.isBanned = false;
+        safeAcc.isSevereBan = false;
+        safeAcc.banReason = "";
+        safeAcc.bannedAt = 0;
+        reg[msg.uid] = safeAcc;
+        AccountGate.saveRegistry(reg);
+
+        if (DeviceProfile.data?.accountUid === msg.uid) {
+          Object.assign(DeviceProfile.data, safeAcc);
+        }
+        if (document.getElementById("account-login-gate")) {
+          AccountGate.openLoginScreen();
+        }
+        if (typeof Game !== "undefined" && Game.toast) {
+          Game.toast(`🔓 你的账号【${safeAcc.nickname}】已被造物主远程解封，所有资产完好无损！`);
+        }
+      }
+    };
+  }
+
+  // 5. 同步保护内存中的 DeviceProfile.data
+  if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+    const curUid = DeviceProfile.data.accountUid || localStorage.getItem("GE_V10_CURRENT_UID") || "";
+    const repaired = sanitizeAccountProfile(DeviceProfile.data, curUid, DeviceProfile.data.accountSlot || 0);
+    Object.assign(DeviceProfile.data, repaired);
+    DeviceProfile.save();
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   1. 造物主自定义解封裁决引擎：填写解封原因 + 设定解封后信誉分与星级 + 跨设备同步
+   ========================================================================== */
+const CreatorUnbanArbiter = {
+  // 信誉星级(1~7星)对应的基准经验值映射
+  STAR_EXP_MAP: {
+    1: -1000, // 1星（极危警戒）
+    2: -400,  // 2星（观察期）
+    3: 0,     // 3星（标准起点）
+    4: 1500,  // 4星（良好守信）
+    5: 3500,  // 5星（模范行者）
+    6: 6500,  // 6星（圣殿骑士）
+    7: 10000  // 7星（诸神典范）
+  },
+
+  // 打开造物主解封裁决配置弹窗（支持本机小号、主账号及跨设备 iPad 账号）
+  openDialog(uid, isMain = false) {
+    let nick = uid;
+    let curScore = 80;
+    if (typeof AccountGate !== "undefined") {
+      const reg = AccountGate.loadRegistry();
+      if (reg[uid]) {
+        nick = reg[uid].nickname || uid;
+        curScore = reg[uid].creditScore ?? 80;
+      }
+    }
+    if (typeof CrossDeviceAccountSync !== "undefined") {
+      const cloud = CrossDeviceAccountSync.loadCloudCache();
+      if (cloud[uid]) {
+        nick = cloud[uid].nickname || nick;
+        curScore = cloud[uid].creditScore ?? curScore;
+      }
+    }
+
+    let modal = document.getElementById("ge-unban-arbiter-modal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "ge-unban-arbiter-modal";
+      modal.style.cssText = "position:fixed;inset:0;z-index:110000;background:rgba(4,7,15,0.88);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;padding:16px;";
+      document.body.appendChild(modal);
+    }
+
+    modal.innerHTML = `
+      <div style="width:min(480px, 95vw);padding:20px;border-radius:16px;background:rgba(12,18,34,0.98);border:1.5px solid #ffd700;box-shadow:0 20px 50px rgba(0,0,0,0.92);color:#f8fafc;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,215,0,0.3);padding-bottom:8px;">
+          <h3 style="color:#ffd700;margin:0;font-size:17px;">⚖️ 造物主解封裁决与信誉重塑</h3>
+          <button type="button" class="tab-btn" onclick="document.getElementById('ge-unban-arbiter-modal').style.display='none'">✕ 取消</button>
+        </div>
+
+        <div style="margin-top:12px;font-size:13px;color:#cbd5e1;">
+          解封目标：<b style="color:#00f2fe;">${nick}</b> <span style="font-size:11px;color:#64748b;font-family:monospace;">(${uid})</span>
+        </div>
+
+        <div style="margin-top:12px;">
+          <label style="display:block;font-size:12px;color:#ffd700;font-weight:900;margin-bottom:4px;">📝 1. 填写解封说明 / 裁决理由（对方上线签署协议时可见）：</label>
+          <textarea id="ub-reason-input" rows="2" style="width:100%;padding:8px 10px;border-radius:8px;background:#090d16;color:#ffffff;border:1px solid #00f2fe;font-size:13px;">经造物主审核，准予解除封禁。请严格遵守公平对局规范，切勿再次违规。</textarea>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;">
+          <div>
+            <label style="display:block;font-size:12px;color:#2ecc71;font-weight:900;margin-bottom:4px;">🛡️ 2. 解封后信誉分 (0~100)：</label>
+            <input id="ub-credit-score" type="number" min="0" max="100" value="${Math.max(60, Math.min(100, curScore))}"
+              style="width:100%;padding:8px 10px;border-radius:8px;background:#090d16;color:#2ecc71;border:1px solid #2ecc71;font-weight:900;font-size:14px;">
+          </div>
+          <div>
+            <label style="display:block;font-size:12px;color:#ff85a2;font-weight:900;margin-bottom:4px;">⭐ 3. 解封后信誉星级起点：</label>
+            <select id="ub-credit-star" style="width:100%;padding:8px 10px;border-radius:8px;background:#090d16;color:#ffd700;border:1px solid #ff85a2;font-weight:900;font-size:13px;">
+              <option value="1">⭐ 1星（极危观察起点）</option>
+              <option value="2">⭐⭐ 2星（戴罪立功起点）</option>
+              <option value="3" selected>⭐⭐⭐ 3星（标准初始起点）</option>
+              <option value="4">⭐⭐⭐⭐ 4星（良好守信起点）</option>
+              <option value="5">⭐⭐⭐⭐⭐ 5星（模范行者起点）</option>
+              <option value="6">⭐⭐⭐⭐⭐⭐ 6星（圣殿骑士起点）</option>
+              <option value="7">⭐⭐⭐⭐⭐⭐⭐ 7星（诸神典范起点）</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="margin-top:10px;font-size:11.5px;color:#94a3b8;">
+          * 注：账号解封后，玩家首次登录时必须先阅读并签署《诸神演武公平对局协议》方可进入演武大厅。
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;">
+          <button type="button" class="btn" onclick="document.getElementById('ge-unban-arbiter-modal').style.display='none'">取消</button>
+          <button type="button" class="btn btn-gold" style="font-weight:900;" onclick="CreatorUnbanArbiter.confirmUnban('${uid}', ${isMain})">
+            🔓 确认执行解封裁决
+          </button>
+        </div>
+      </div>`;
+    modal.style.display = "flex";
+  },
+
+  // 执行解封并写入解封原因、重塑信誉分与星级经验、以及“待签署公平对局协议”标记
+  confirmUnban(uid, isMain = false) {
+    const reason = (document.getElementById("ub-reason-input")?.value || "").trim() || "准予解封，请遵守游戏公平对局规则。";
+    const newScore = Math.max(0, Math.min(100, Number(document.getElementById("ub-credit-score")?.value ?? 80)));
+    const starLv = Math.max(1, Math.min(7, Number(document.getElementById("ub-credit-star")?.value ?? 3)));
+    const newExp = this.STAR_EXP_MAP[starLv] ?? 0;
+
+    // 1. 更新本机注册表（若该账号在本机）
+    if (typeof AccountGate !== "undefined") {
+      const reg = AccountGate.loadRegistry();
+      if (reg[uid]) {
+        reg[uid].isBanned = false;
+        reg[uid].isSevereBan = false;
+        reg[uid].banReason = "";
+        reg[uid].creditScore = newScore;
+        reg[uid].creditExp = newExp;
+        reg[uid].needFairPlaySign = true;
+        reg[uid].unbanNote = reason;
+        reg[uid].unbanStarSet = starLv;
+        AccountGate.saveRegistry(reg);
+      }
+    }
+
+    // 2. 更新云端名录并向远端设备（如 iPad）发送带自定义信誉重塑参数的解封指令
+    if (typeof CrossDeviceAccountSync !== "undefined") {
+      const cache = CrossDeviceAccountSync.loadCloudCache();
+      if (cache[uid]) {
+        cache[uid].isBanned = false;
+        cache[uid].banReason = "";
+        cache[uid].creditScore = newScore;
+        cache[uid].creditExp = newExp;
+        cache[uid].needFairPlaySign = true;
+        cache[uid].unbanNote = reason;
+        cache[uid].unbanStarSet = starLv;
+        CrossDeviceAccountSync.saveCloudCache(cache);
+      }
+      if (CrossDeviceAccountSync.client && CrossDeviceAccountSync.client.connected) {
+        CrossDeviceAccountSync.client.publish(`gods_epoch_v10/cloud_accounts/cmd/${uid}`, JSON.stringify({
+          uid,
+          action: "UNBAN",
+          reason,
+          creditScore: newScore,
+          creditExp: newExp,
+          starLv,
+          ts: Date.now()
+        }), { qos: 1 });
+      }
+    }
+
+    // 3. 若当前正登录着该账号，同步更新内存数据
+    if (typeof DeviceProfile !== "undefined" && DeviceProfile.data?.accountUid === uid) {
+      DeviceProfile.data.isBanned = false;
+      DeviceProfile.data.isSevereBan = false;
+      DeviceProfile.data.creditScore = newScore;
+      DeviceProfile.data.creditExp = newExp;
+      DeviceProfile.data.needFairPlaySign = true;
+      DeviceProfile.data.unbanNote = reason;
+      DeviceProfile.data.unbanStarSet = starLv;
+      DeviceProfile.save();
+    }
+
+    const modal = document.getElementById("ge-unban-arbiter-modal");
+    if (modal) modal.style.display = "none";
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🔓 解封裁决已生效（信誉分重置为 ${newScore}分 · ${starLv}星起点）！`);
+    }
+    if (typeof CreatorConsole !== "undefined") CreatorConsole.open();
+  }
+};
+
+// 接管第二页与第三页的解封按钮，统一呼出造物主自定义解封裁决弹窗
+if (typeof CreatorAccountManager !== "undefined") {
+  CreatorAccountManager.unbanAnyAccount = function(uid) {
+    CreatorUnbanArbiter.openDialog(uid, false);
+  };
+  CreatorAccountManager.unbanAccount = function(uid) {
+    CreatorUnbanArbiter.openDialog(uid, false);
+  };
+}
+if (typeof CreatorSevereBan !== "undefined") {
+  CreatorSevereBan.unbanMainAccount = function() {
+    const mainUid = typeof AccountGate !== "undefined" ? AccountGate.makeUID(0) : "";
+    CreatorUnbanArbiter.openDialog(mainUid, true);
+  };
+}
+</script>
+<script>
+/* ==========================================================================
+   2. 解封账号专属【📜 诸神演武公平对局协议】强制签署界面 + 远端信誉重塑同步
+   ========================================================================== */
+const FairPlayAgreementModal = {
+  checkAndPrompt() {
+    const d = typeof DeviceProfile !== "undefined" ? DeviceProfile.data : null;
+    if (!d || !d.needFairPlaySign) return;
+
+    let overlay = document.getElementById("ge-fairplay-agreement-gate");
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "ge-fairplay-agreement-gate";
+      overlay.style.cssText = "position:fixed;inset:0;z-index:115000;background:radial-gradient(circle at 50% 30%, rgba(16,28,56,0.99), rgba(4,7,15,0.99));backdrop-filter:blur(16px);display:flex;align-items:center;justify-content:center;padding:18px;";
+      document.body.appendChild(overlay);
+    }
+
+    const score = d.creditScore ?? 80;
+    const starSet = d.unbanStarSet || 3;
+    const reason = d.unbanNote || "经造物主审核，准予解除封禁。请严格遵守公平竞技秩序。";
+
+    overlay.innerHTML = `
+      <div style="width:min(540px, 95vw);padding:22px 24px;border-radius:18px;background:rgba(12,18,34,0.98);border:2px solid #ffd700;box-shadow:0 24px 60px rgba(0,0,0,0.95);color:#f8fafc;">
+        <div style="text-align:center;border-bottom:1px solid rgba(255,215,0,0.3);padding-bottom:12px;">
+          <div style="font-size:11.5px;letter-spacing:2.5px;color:#00f2fe;font-weight:900;">⚖️ 诸神纪元 · 账号解封准入审查 ⚖️</div>
+          <h2 style="color:#ffd700;font-size:21px;margin:6px 0 0;">📜 《诸神演武公平对局协议》</h2>
+        </div>
+
+        <div style="margin-top:14px;padding:12px 14px;border-radius:10px;background:rgba(0,242,254,0.1);border:1px solid rgba(0,242,254,0.4);">
+          <div style="font-size:12px;color:#00f2fe;font-weight:900;">📣 造物主解封裁决通告（账号：${d.nickname}）</div>
+          <div style="font-size:13px;color:#ffffff;margin-top:4px;line-height:1.5;">${reason}</div>
+          <div style="font-size:12px;color:#2ecc71;margin-top:6px;font-weight:800;">
+            🛡️ 解封后重塑信誉起点：<b>${score} 分</b> &nbsp;|&nbsp; ⭐ 信誉星级起点：<b>${starSet} 星</b>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;padding:12px 14px;border-radius:10px;background:rgba(15,23,42,0.9);border:1px solid #334155;font-size:12.5px;color:#cbd5e1;line-height:1.7;max-height:210px;overflow-y:auto;">
+          <b style="color:#ffd700;">为维护《GODS EPOCH X》公平公正的竞技环境，请阅读并承诺遵守以下条款：</b><br>
+          1. <b>严禁消极对局与恶意逃跑</b>：对局中不恶意挂机、不强行刷新网页逃避胜负结算；<br>
+          2. <b>严禁恶意刷分与虚假对局</b>：不利用多账号进行恶意送分、刷取武器表现分或操纵排位/巅峰积分；<br>
+          3. <b>尊重对手与竞技精神</b>：自觉维护信誉分与信誉星级荣誉；若再次违反规则，将面临更严厉的封禁裁决。
+        </div>
+
+        <label style="display:flex;align-items:center;gap:8px;margin-top:14px;font-size:13px;color:#ffd700;font-weight:900;cursor:pointer;user-select:none;">
+          <input id="chk-agree-fairplay" type="checkbox" style="width:17px;height:17px;accent-color:#ffd700;cursor:pointer;">
+          <span>我已完整阅读并承诺严格遵守《诸神演武公平对局协议》</span>
+        </label>
+
+        <div style="margin-top:16px;text-align:center;">
+          <button type="button" class="btn btn-gold" style="width:100%;padding:11px;font-size:15px;font-weight:900;"
+            onclick="FairPlayAgreementModal.acceptAndEnter()">✍️ 同意协议并重返演武场</button>
+        </div>
+      </div>`;
+    overlay.style.display = "flex";
+  },
+
+  acceptAndEnter() {
+    const chk = document.getElementById("chk-agree-fairplay");
+    if (!chk || !chk.checked) {
+      return alert("⚠️ 请先勾选【我已完整阅读并承诺严格遵守《诸神演武公平对局协议》】后再进入游戏！");
+    }
+
+    const d = DeviceProfile.data;
+    if (d) {
+      d.needFairPlaySign = false;
+      DeviceProfile.save();
+    }
+
+    if (typeof AccountGate !== "undefined" && d?.accountUid) {
+      const reg = AccountGate.loadRegistry();
+      if (reg[d.accountUid]) {
+        reg[d.accountUid].needFairPlaySign = false;
+        AccountGate.saveRegistry(reg);
+      }
+    }
+
+    const overlay = document.getElementById("ge-fairplay-agreement-gate");
+    if (overlay) overlay.style.display = "none";
+
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    if (typeof CreditSystem !== "undefined" && CreditSystem.renderHomeWidget) CreditSystem.renderHomeWidget();
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast("✔ 已签署《诸神演武公平对局协议》，祝你武运昌隆！");
+    }
+  }
+};
+
+// 1. 远端设备（如 iPad）收到解封数据包时，同步应用造物主设定的信誉分、星级与协议签署要求
+if (typeof CrossDeviceAccountSync !== "undefined") {
+  const _prevRemoteCmd = CrossDeviceAccountSync.handleRemoteCommand.bind(CrossDeviceAccountSync);
+  CrossDeviceAccountSync.handleRemoteCommand = function(msg) {
+    _prevRemoteCmd(msg);
+    if (msg.action === "UNBAN" && typeof AccountGate !== "undefined") {
+      const reg = AccountGate.loadRegistry();
+      const acc = reg[msg.uid];
+      if (acc) {
+        if (typeof msg.creditScore === "number") acc.creditScore = msg.creditScore;
+        if (typeof msg.creditExp === "number") acc.creditExp = msg.creditExp;
+        acc.unbanStarSet = msg.starLv || 3;
+        acc.unbanNote = msg.reason || "准予解封，请遵守公平对局规则。";
+        acc.needFairPlaySign = true;
+        AccountGate.saveRegistry(reg);
+
+        if (DeviceProfile.data?.accountUid === msg.uid) {
+          Object.assign(DeviceProfile.data, acc);
+          DeviceProfile.save();
+          if (!document.getElementById("account-login-gate")) {
+            FairPlayAgreementModal.checkAndPrompt();
+          }
+        }
+      }
+    }
+  };
+}
+
+// 2. 登录进入游戏后立即检测：若为刚解封账号，必须先签署公平对局协议
+if (typeof AccountGate !== "undefined") {
+  const _agreeLogin = AccountGate.loginAccount.bind(AccountGate);
+  AccountGate.loginAccount = function(uid) {
+    _agreeLogin(uid);
+    setTimeout(() => FairPlayAgreementModal.checkAndPrompt(), 80);
+  };
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  setTimeout(() => FairPlayAgreementModal.checkAndPrompt(), 200);
+});
+</script>
 
 </body>
 </html>
