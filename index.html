@@ -21031,6 +21031,439 @@ window.CreateSafe200Achievements = function() {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   全新重铸 Creator 造物主至高调试台（第 1 框：核心权限与数值修改逻辑）
+   ========================================================================== */
+window.CreatorV2 = {
+  activeTab: "debug",
+  inspectingUid: "",
+
+  hasPermission() {
+    const ua = navigator.userAgent || "";
+    const isMobileOrPad = /iPad|iPhone|iPod|Android|Mobile/i.test(ua) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    return !isMobileOrPad;
+  },
+
+  syncAllViews(msg) {
+    if (typeof DeviceProfile !== "undefined" && typeof DeviceProfile.save === "function") {
+      DeviceProfile.save();
+    }
+    if (typeof Game !== "undefined" && typeof Game.syncTopBar === "function") Game.syncTopBar();
+    if (typeof BigEmblems !== "undefined" && typeof BigEmblems.renderHomeShowcase === "function") BigEmblems.renderHomeShowcase();
+    if (typeof CreditSystem !== "undefined" && typeof CreditSystem.renderHomeWidget === "function") CreditSystem.renderHomeWidget();
+    if (typeof SeasonQuestSystem !== "undefined" && typeof SeasonQuestSystem.syncTopBadge === "function") SeasonQuestSystem.syncTopBadge();
+    if (msg && typeof Game !== "undefined" && Game.toast) Game.toast(msg);
+  },
+
+  applyRankAndPeak() {
+    const d = DeviceProfile?.data;
+    if (!d) return;
+    const stars = Math.max(0, Math.floor(Number(document.getElementById("cv2-stars")?.value ?? d.rankStars ?? 0)));
+    const rPts  = Math.max(0, Math.min(100, Math.floor(Number(document.getElementById("cv2-rpts")?.value ?? d.rankPoints ?? 0))));
+    const peak  = Math.max(0, Math.floor(Number(document.getElementById("cv2-peak")?.value ?? d.peakPoints ?? 0)));
+    const pEn   = Math.max(0, Math.min(2000, Math.floor(Number(document.getElementById("cv2-pen")?.value ?? d.peakEnergy ?? 0))));
+
+    d.rankStars = stars; d.stars = stars;
+    d.rankPoints = rPts; d.rPoints = rPts;
+    d.peakPoints = peak; d.peak = peak; d.peakScore = peak;
+    d.peakEnergy = pEn;
+
+    this.syncAllViews(`✔ 已应用段位与巅峰：${stars}★ (${rPts}/100) · 巅峰 ${peak}分 (能量 ${pEn})！`);
+    this.open();
+  },
+
+  applyCredit() {
+    const d = DeviceProfile?.data;
+    if (!d) return;
+    const score = Math.max(0, Math.min(100, Math.floor(Number(document.getElementById("cv2-cred-score")?.value ?? 100))));
+    const exp   = Math.floor(Number(document.getElementById("cv2-cred-exp")?.value ?? 0));
+
+    d.creditScore = score; d.credit = score;
+    d.creditExp = exp;
+
+    this.syncAllViews(`✔ 已应用信誉设置：信誉分 ${score} 分 · 经验值 ${exp}！`);
+    this.open();
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   全新重铸 Creator 造物主至高调试台（第 2 框：武器/资产注入与第 1 页 UI）
+   ========================================================================== */
+CreatorV2.injectWeaponPerf = function() {
+  const d = DeviceProfile?.data;
+  if (!d) return;
+  const wep = document.getElementById("cv2-wep-select")?.value || "刀";
+  const gain = Math.max(1, Math.floor(Number(document.getElementById("cv2-wep-gain")?.value ?? 1500)));
+
+  if (!d.weaponPerfLogs || typeof d.weaponPerfLogs !== "object") d.weaponPerfLogs = {};
+  if (!Array.isArray(d.weaponPerfLogs[wep])) d.weaponPerfLogs[wep] = [];
+  d.weaponPerfLogs[wep].push({ score: 16.5, gain, ts: Date.now(), note: "Creator 注入" });
+
+  if (!d.weaponProf || typeof d.weaponProf !== "object") d.weaponProf = {};
+  d.weaponProf[wep] = (Number(d.weaponProf[wep]) || 0) + gain * 10;
+
+  this.syncAllViews(`⚔️ 已向【${wep}】注入 +${gain} 表现分与 +${gain * 10} 熟练度！`);
+  this.open();
+};
+
+CreatorV2.forceWeeklyPrune = function() {
+  const d = DeviceProfile?.data;
+  if (!d || !d.weaponPerfLogs) return;
+  let totalPruned = 0;
+  Object.keys(d.weaponPerfLogs).forEach(w => {
+    const arr = d.weaponPerfLogs[w];
+    if (Array.isArray(arr) && arr.length > 0) {
+      arr.sort((a, b) => (b.score || 0) - (a.score || 0));
+      const cut = Math.round(arr.length * 0.10);
+      if (cut > 0) {
+        arr.splice(arr.length - cut, cut);
+        totalPruned += cut;
+      }
+    }
+  });
+  this.syncAllViews(`🧹 已执行立即周清 10%，共清理 ${totalPruned} 场最低评分记录！`);
+};
+
+CreatorV2.addGoldAndDiamonds = function() {
+  const d = DeviceProfile?.data;
+  if (!d) return;
+  d.gold = (Number(d.gold) || 0) + 50000; d.coins = d.gold;
+  d.diamonds = (Number(d.diamonds) || 0) + 5000; d.diamond = d.diamonds; d.gem = d.diamonds;
+  this.syncAllViews("💎 已注入 +50,000 金币 & +5,000 钻石！");
+};
+
+CreatorV2.unlockAllSkinsAndTitles = function() {
+  const d = DeviceProfile?.data;
+  if (!d) return;
+  const skinSet = new Set(Array.isArray(d.ownedSkins) ? d.ownedSkins : []);
+  if (typeof SKIN_DB !== "undefined" && Array.isArray(SKIN_DB)) SKIN_DB.forEach(s => { if (s?.id) skinSet.add(s.id); });
+  if (typeof SkinSystem !== "undefined" && Array.isArray(SkinSystem.ALL_SKINS)) SkinSystem.ALL_SKINS.forEach(s => { if (s?.id) skinSet.add(s.id); });
+  d.ownedSkins = Array.from(skinSet);
+
+  const titleSet = new Set(Array.isArray(d.unlockedTitles) ? d.unlockedTitles : ["初入演武场"]);
+  ["破晓之翼", "广寒月桂", "曜阳圣冕", "星寰主宰", "万界至尊", "御风凌虚客", "万古独尊", "诸天创世神", "造物主·诸神之主"].forEach(t => titleSet.add(t));
+  if (typeof window.GetSeasonThreeTitles === "function") {
+    window.GetSeasonThreeTitles(d.peakSeasonNum || 1).forEach(x => titleSet.add(x.fullTitle));
+  }
+  d.unlockedTitles = Array.from(titleSet);
+  this.syncAllViews(`👑 已解锁全图鉴皮肤（${d.ownedSkins.length}款）与全部称号！`);
+};
+
+CreatorV2.addDoubleRankCards = function() {
+  const d = DeviceProfile?.data;
+  if (!d) return;
+  if (!d.bag || typeof d.bag !== "object") d.bag = { rank_bonus_card: 0, rank_protect_card: 0 };
+  d.bag.rank_bonus_card = (Number(d.bag.rank_bonus_card) || 0) + 10;
+  d.bag.rank_protect_card = (Number(d.bag.rank_protect_card) || 0) + 10;
+  this.syncAllViews("🎫 已发放 +10 张排位加分卡 & +10 张排位保护卡！");
+};
+
+CreatorV2.renderDebugTab = function() {
+  const d = DeviceProfile?.data || {};
+  const weapons = ["刀", "枪", "双枪", "小龙", "大龙", "雷", "过载爆破", "噬魂", "陨星", "圣剑", "终焉创世", "寂灭星陨刃", "灭世·太古混沌龙神", "神罚·天罚诸神黄昏", "太初·始祖创世神话终焉之刃"];
+
+  return `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:14px;">
+      <div style="padding:15px;border-radius:14px;background:rgba(15,23,42,0.92);border:1.5px solid #00f2fe;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div>
+          <div style="font-size:15px;font-weight:900;color:#00f2fe;margin-bottom:10px;">🏆 排位星数 & 巅峰积分能量</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12.5px;color:#cbd5e1;">
+            <div>总星数：<input id="cv2-stars" type="number" value="${d.rankStars || 0}" style="width:100%;margin-top:3px;padding:6px 8px;border-radius:6px;background:#090d16;color:#fff;border:1px solid #334155;"></div>
+            <div>积分：<input id="cv2-rpts" type="number" value="${d.rankPoints || 0}" style="width:100%;margin-top:3px;padding:6px 8px;border-radius:6px;background:#090d16;color:#fff;border:1px solid #334155;"></div>
+            <div>巅峰分：<input id="cv2-peak" type="number" value="${d.peakPoints || 0}" style="width:100%;margin-top:3px;padding:6px 8px;border-radius:6px;background:#090d16;color:#fff;border:1px solid #334155;"></div>
+            <div>能量：<input id="cv2-pen" type="number" value="${d.peakEnergy || 0}" style="width:100%;margin-top:3px;padding:6px 8px;border-radius:6px;background:#090d16;color:#fff;border:1px solid #334155;"></div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <button type="button" class="btn btn-cyan" style="width:100%;padding:8px;font-weight:900;" onclick="CreatorV2.applyRankAndPeak()">✔ 应用段位与巅峰数值</button>
+          <button type="button" class="btn btn-purple" style="width:100%;padding:7px 10px;font-size:12px;line-height:1.35;" onclick="if(typeof PeakSeasonSystem!=='undefined'){PeakSeasonSystem.checkAndApplyReset(true);CreatorV2.open();}">🔄 模拟跨赛季结算（推进至下一赛季并重置巅峰分）</button>
+        </div>
+      </div>
+
+      <div style="padding:15px;border-radius:14px;background:rgba(15,23,42,0.92);border:1.5px solid #2ecc71;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div>
+          <div style="font-size:15px;font-weight:900;color:#2ecc71;margin-bottom:10px;">🛡️ 信誉分 (0~100) & 星级经验</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12.5px;color:#cbd5e1;">
+            <div>信誉分：<input id="cv2-cred-score" type="number" min="0" max="100" value="${d.creditScore ?? 100}" style="width:100%;margin-top:3px;padding:6px 8px;border-radius:6px;background:#090d16;color:#fff;border:1px solid #334155;"></div>
+            <div>经验：<input id="cv2-cred-exp" type="number" value="${d.creditExp ?? 0}" style="width:100%;margin-top:3px;padding:6px 8px;border-radius:6px;background:#090d16;color:#fff;border:1px solid #334155;"></div>
+          </div>
+          <div style="font-size:11.5px;color:#94a3b8;margin-top:10px;line-height:1.5;">
+            星级参考：-1000(1星) / -400(2星) / 0(3星) / 1500(4星) / 3500(5星) / 6500(6星) / 10000(7星)
+          </div>
+        </div>
+        <button type="button" class="btn btn-gold" style="width:100%;padding:9px;font-weight:900;" onclick="CreatorV2.applyCredit()">✔ 应用信誉分与星级</button>
+      </div>
+
+      <div style="padding:15px;border-radius:14px;background:rgba(15,23,42,0.92);border:1.5px solid #a29bfe;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div>
+          <div style="font-size:15px;font-weight:900;color:#c4b5fd;margin-bottom:10px;">⚔️ 武器表现分 & 熟练度调控</div>
+          <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:8px;">
+            <select id="cv2-wep-select" style="width:100%;padding:7px 8px;border-radius:6px;background:#090d16;color:#ffd700;border:1px solid #334155;font-weight:800;">
+              ${weapons.map(w => `<option value="${w}">${w}</option>`).join("")}
+            </select>
+            <input id="cv2-wep-gain" type="number" value="1500" style="width:100%;padding:7px 8px;border-radius:6px;background:#090d16;color:#fff;border:1px solid #334155;">
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button type="button" class="btn" style="padding:9px 8px;background:#e11d48;color:#fff;font-weight:900;" onclick="CreatorV2.injectWeaponPerf()">注入表现分</button>
+          <button type="button" class="btn" style="padding:9px 8px;font-weight:800;" onclick="CreatorV2.forceWeeklyPrune()">立即周清10%</button>
+        </div>
+      </div>
+
+      <div style="padding:15px;border-radius:14px;background:rgba(15,23,42,0.92);border:1.5px solid #ffd700;display:flex;flex-direction:column;gap:8px;">
+        <div style="font-size:15px;font-weight:900;color:#ffd700;margin-bottom:2px;">💎 资产注入 & 全皮肤/道具解锁</div>
+        <button type="button" class="btn btn-gold" style="width:100%;padding:8px;font-weight:900;" onclick="CreatorV2.addGoldAndDiamonds()">+5万金 / +5千钻</button>
+        <button type="button" class="btn btn-cyan" style="width:100%;padding:8px;font-weight:900;" onclick="CreatorV2.unlockAllSkinsAndTitles()">👑 解锁全皮肤与称号</button>
+        <button type="button" class="btn" style="width:100%;padding:8px;font-weight:800;" onclick="CreatorV2.addDoubleRankCards()">+10张排位双卡</button>
+      </div>
+    </div>`;
+};
+</script>
+<script>
+/* ==========================================================================
+   全新重铸 Creator 造物主至高调试台（第 3 框：第 2 页全服账号透视与封禁/解封）
+   ========================================================================== */
+CreatorV2.getMergedAccounts = function() {
+  const localReg = typeof AccountGate !== "undefined" ? AccountGate.loadRegistry() : {};
+  const cloudCache = typeof CrossDeviceAccountSync !== "undefined" ? CrossDeviceAccountSync.loadCloudCache() : {};
+  const merged = {};
+
+  Object.keys(cloudCache).forEach(uid => {
+    if (uid && uid !== "undefined") {
+      merged[uid] = { ...cloudCache[uid], isRemote: !localReg[uid] };
+    }
+  });
+
+  const myDevTag = typeof CrossDeviceAccountSync !== "undefined" ? CrossDeviceAccountSync.getDeviceTag() : "💻 PC端";
+  Object.keys(localReg).forEach(uid => {
+    if (uid && uid !== "undefined") {
+      merged[uid] = {
+        ...localReg[uid],
+        deviceTag: myDevTag + " (本机)",
+        lastSeenTs: Date.now(),
+        isRemote: false
+      };
+    }
+  });
+  return merged;
+};
+
+CreatorV2.banAccount = function(uid) {
+  const allMap = this.getMergedAccounts();
+  const target = allMap[uid];
+  if (!target) return;
+  const reason = prompt(`请输入对【${target.nickname}】（${uid}）的封禁原因：`, "违反诸神演武竞技秩序（造物主裁决）");
+  if (reason === null) return;
+  const cleanReason = reason.trim() || "违反诸神演武竞技秩序";
+
+  if (typeof AccountGate !== "undefined") {
+    const reg = AccountGate.loadRegistry();
+    if (reg[uid]) {
+      reg[uid].isBanned = true;
+      reg[uid].banReason = cleanReason;
+      reg[uid].bannedAt = Date.now();
+      AccountGate.saveRegistry(reg);
+    }
+  }
+  if (typeof CrossDeviceAccountSync !== "undefined") {
+    CrossDeviceAccountSync.sendRemoteArbitration(uid, "BAN", cleanReason);
+  }
+  if (typeof Game !== "undefined" && Game.toast) Game.toast(`🚫 已封禁账号【${target.nickname}】！`);
+  this.open();
+};
+
+CreatorV2.renderAccountsTab = function() {
+  const allMap = this.getMergedAccounts();
+  const list = Object.values(allMap).sort((a, b) => {
+    if (a.isRemote !== b.isRemote) return a.isRemote ? 1 : -1;
+    return (a.accountSlot || 0) - (b.accountSlot || 0);
+  });
+  const mainUid = typeof AccountGate !== "undefined" ? AccountGate.makeUID(0) : "";
+
+  let inspectHtml = "";
+  if (this.inspectingUid && allMap[this.inspectingUid]) {
+    const acc = allMap[this.inspectingUid];
+    const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(acc.rankStars || 0).fullTitle : `${acc.rankStars || 0}★`;
+    const pk = typeof RankConfig !== "undefined" ? RankConfig.parsePeak(acc.peakPoints || 0).title : "寄世蜉蝣";
+    const skinCount = Array.isArray(acc.ownedSkins) ? acc.ownedSkins.length : 0;
+    const matchCount = Array.isArray(acc.matchHistory) ? acc.matchHistory.length : 0;
+    const perfLogs = acc.weaponPerfLogs || {};
+    const wepEntries = Object.keys(perfLogs).map(w => {
+      const sum = (perfLogs[w] || []).reduce((s, x) => s + (Number(x.gain) || 0), 0);
+      return `<span style="padding:2px 8px;border-radius:6px;background:rgba(0,242,254,0.12);border:1px solid #00f2fe;font-size:11.5px;color:#e0f2fe;">${w}: <b>${Math.round(sum)}</b></span>`;
+    });
+
+    inspectHtml = `
+      <div style="margin-bottom:12px;padding:14px;border-radius:12px;background:rgba(15,23,42,0.96);border:1.5px solid #00f2fe;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+          <b style="color:#00f2fe;font-size:14.5px;">🔍 全服账号深度数据透视：【${acc.nickname}】 (${acc.accountUid}) · ${acc.deviceTag || ""}</b>
+          <button type="button" class="tab-btn" onclick="CreatorV2.inspectingUid='';CreatorV2.open()">收起详情 ✕</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;font-size:12.5px;color:#cbd5e1;">
+          <div>🏆 排位段位：<b style="color:#00f2fe;">${rk} (${acc.rankPoints || 0}/100)</b></div>
+          <div>👑 巅峰境界：<b style="color:#ff85a2;">${pk} (${acc.peakPoints || 0}分 / 能量${acc.peakEnergy || 0})</b></div>
+          <div>🛡️ 信誉状态：<b style="color:#2ecc71;">${acc.creditScore ?? 100} 分</b> (经验 ${acc.creditExp ?? 0})</div>
+          <div>💰 资产储备：<b style="color:#ffd700;">${acc.gold || 0} 金</b> / <b style="color:#38bdf8;">${acc.diamonds || 0} 钻</b></div>
+          <div>🎨 拥有皮肤：<b style="color:#e879f9;">${skinCount} 款</b></div>
+          <div>📜 战绩记录：<b style="color:#ffffff;">${matchCount} 场</b></div>
+        </div>
+        <div style="margin-top:8px;font-size:12px;color:#94a3b8;">
+          ⚔️ 武器表现分档案：${wepEntries.length ? wepEntries.join(" ") : "暂无武器表现分记录"}
+        </div>
+      </div>`;
+  }
+
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:12px;color:#94a3b8;flex-wrap:wrap;gap:8px;">
+      <span>🌐 已联通全服跨设备信令网（共收录 <b>${list.length}</b> 个本机与远端设备账号）</span>
+      <button type="button" class="tab-btn" style="border-color:#00f2fe;color:#00f2fe;font-weight:900;"
+        onclick="if(typeof CrossDeviceAccountSync!=='undefined'&&CrossDeviceAccountSync.client?.connected){CrossDeviceAccountSync.client.publish('gods_epoch_v10/cloud_accounts/poll',JSON.stringify({ts:Date.now()}));Game.toast('📡 已发送全服在线设备同步点名！');setTimeout(()=>CreatorV2.open(),900);}">
+        🔄 立即拉取全服在线设备账号
+      </button>
+    </div>
+    ${inspectHtml}
+    <div style="max-height:54vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+      ${list.map(acc => {
+        const isMain = acc.accountUid === mainUid;
+        const banned = Boolean(acc.isBanned);
+        const isOnline = acc.lastSeenTs && (Date.now() - acc.lastSeenTs < 25000);
+        const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(acc.rankStars || 0).fullTitle : "萤火 I · 0★";
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-radius:10px;background:rgba(15,23,42,0.92);border:1.5px solid ${banned ? "#ff4757" : (acc.isRemote ? "rgba(0,242,254,0.45)" : "rgba(255,215,0,0.35)")};flex-wrap:wrap;gap:8px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                <span style="font-size:11px;padding:1px 6px;border-radius:4px;background:${isMain ? "rgba(255,215,0,0.2)" : "rgba(0,242,254,0.16)"};color:${isMain ? "#ffd700" : "#00f2fe"};">
+                  ${isMain ? "👑 造物主主号" : (acc.deviceTag || `⚔️ 小号 #${acc.accountSlot}`)}
+                </span>
+                <b style="color:#ffffff;font-size:15px;">${acc.nickname}</b>
+                <span style="font-size:11px;color:#64748b;font-family:monospace;">${acc.accountUid}</span>
+                <span style="font-size:11px;color:${isOnline ? "#2ecc71" : "#64748b"};">${isOnline ? "🟢 在线" : "⚪ 离线"}</span>
+                ${banned ? `<span style="font-size:11px;padding:1px 7px;border-radius:4px;background:#ff4757;color:#ffffff;font-weight:900;">🚫 封禁中</span>` : ""}
+              </div>
+              <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                段位：${rk} &nbsp;|&nbsp; 巅峰：${acc.peakPoints || 0}分 &nbsp;|&nbsp; 信誉：${acc.creditScore ?? 100}分 &nbsp;|&nbsp; 💰${acc.gold || 0} &nbsp;💎${acc.diamonds || 0}
+                ${banned ? `<div style="color:#ff6b81;margin-top:2px;">封禁原因：${acc.banReason || "违规操作"}</div>` : ""}
+              </div>
+            </div>
+
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-cyan" style="padding:6px 11px;font-size:12px;" onclick="CreatorV2.inspectingUid='${acc.accountUid}';CreatorV2.open()">🔍 透视数据</button>
+              <button type="button" class="btn btn-purple" style="padding:6px 11px;font-size:12px;" onclick="if(typeof window.CreatorRemoteRepairAccount==='function')window.CreatorRemoteRepairAccount('${acc.accountUid}')">🛠️ 修复数据</button>
+              ${!isMain ? (
+                banned
+                  ? `<button type="button" class="btn btn-gold" style="padding:6px 11px;font-size:12px;" onclick="if(typeof CreatorUnbanArbiter!=='undefined')CreatorUnbanArbiter.openDialog('${acc.accountUid}', false)">🔓 随时解封</button>`
+                  : `<button type="button" class="btn" style="padding:6px 11px;font-size:12px;background:rgba(255,71,87,0.2);border:1px solid #ff4757;color:#ff6b81;" onclick="CreatorV2.banAccount('${acc.accountUid}')">🚫 封禁账号</button>`
+              ) : ""}
+              ${!isMain ? `<button type="button" class="btn" style="padding:6px 10px;font-size:12px;background:rgba(127,29,29,0.45);border:1px solid #ef4444;color:#fca5a5;" onclick="if(confirm('确定从名录彻底清除 ${acc.accountUid} 吗？')&&typeof window.PurgeAccountCompletely==='function'){window.PurgeAccountCompletely('${acc.accountUid}');CreatorV2.open();}">🗑️ 彻底清除</button>` : ""}
+            </div>
+          </div>`;
+      }).join("")}
+    </div>`;
+};
+</script>
+<script>
+/* ==========================================================================
+   全新重铸 Creator 造物主至高调试台（第 4 框：第 3 页严重封禁 & 主弹窗渲染接管）
+   ========================================================================== */
+CreatorV2.renderSevereTab = function() {
+  const mainUid = typeof AccountGate !== "undefined" ? AccountGate.makeUID(0) : "";
+  const reg = typeof AccountGate !== "undefined" ? AccountGate.loadRegistry() : {};
+  const mainAcc = reg[mainUid] || DeviceProfile?.data || {};
+  const isSevere = Boolean(mainAcc.isBanned);
+  const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(mainAcc.rankStars || 0).fullTitle : "萤火 I · 0★";
+  const banTimeStr = mainAcc.bannedAt ? new Date(mainAcc.bannedAt).toLocaleString("zh-CN") : "—";
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div style="padding:14px 16px;border-radius:12px;background:rgba(255,0,127,0.1);border:1px solid rgba(255,71,87,0.5);font-size:12.5px;color:#fda4af;line-height:1.6;">
+        ⚖️ <b>至高裁决权限说明</b>：本页拥有对本机核心 <b>主账号（MAIN）</b> 实施【严重封禁】与【随时解封】的最高权限。主账号被严重封禁后将无法登录进入演武大厅；造物主 PC 可随时在此页或登录殿堂右上角紧急仲裁通道一键解封。
+      </div>
+
+      <div style="padding:18px;border-radius:14px;background:rgba(15,23,42,0.95);border:2px solid ${isSevere ? "#ff4757" : "#ffd700"};box-shadow:0 10px 30px rgba(0,0,0,0.8);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="padding:2px 8px;border-radius:6px;background:rgba(255,215,0,0.2);border:1px solid #ffd700;color:#ffd700;font-size:11.5px;font-weight:900;">👑 核心主账号</span>
+              <b style="font-size:18px;color:#ffffff;">${mainAcc.nickname || "诸神行者"}</b>
+              <span style="font-size:12px;color:#64748b;font-family:monospace;">UID: ${mainUid}</span>
+            </div>
+            <div style="font-size:13px;color:#cbd5e1;margin-top:8px;">
+              当前状态：${isSevere
+                ? `<b style="color:#ff4757;font-size:14px;">🚨 严重封禁中（冻结一切大厅与联机权限）</b>`
+                : `<b style="color:#2ecc71;font-size:14px;">✔ 正常通行（至高权限活跃）</b>`}
+            </div>
+            <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+              段位：${rk} &nbsp;|&nbsp; 巅峰：${mainAcc.peakPoints || 0}分 &nbsp;|&nbsp; 信誉：${mainAcc.creditScore ?? 100}分 &nbsp;|&nbsp; 💰${mainAcc.gold || 0} &nbsp;💎${mainAcc.diamonds || 0}
+            </div>
+            ${isSevere ? `
+              <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(255,71,87,0.16);border:1px solid #ff4757;font-size:12px;color:#ff85a2;">
+                裁决理由：<b>${mainAcc.banReason || "严重违规"}</b><br>
+                封禁时间：${banTimeStr}
+              </div>` : ""}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:8px;min-width:170px;">
+            ${isSevere
+              ? `<button type="button" class="btn btn-gold" style="padding:10px 16px;font-size:14px;font-weight:900;box-shadow:0 0 16px rgba(255,215,0,0.5);"
+                   onclick="if(typeof CreatorUnbanArbiter!=='undefined')CreatorUnbanArbiter.openDialog('${mainUid}', true)">🔓 随时解除严重封禁</button>`
+              : `<button type="button" class="btn" style="padding:10px 16px;font-size:14px;font-weight:900;background:linear-gradient(90deg,#dc2626,#991b1b);border:1.5px solid #ff4757;color:#ffffff;"
+                   onclick="if(typeof CreatorSevereBan!=='undefined')CreatorSevereBan.banMainAccount()">🚨 严重封禁主账号</button>`}
+          </div>
+        </div>
+      </div>
+    </div>`;
+};
+
+CreatorV2.open = function() {
+  if (!this.hasPermission()) {
+    if (typeof Game !== "undefined" && Game.toast) Game.toast("⛔ 仅限 PC 造物主设备开启！");
+    return;
+  }
+
+  let overlay = document.getElementById("ge-creator-overlay");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "ge-creator-overlay";
+    overlay.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(4,7,15,0.88);backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;padding:18px;";
+    document.body.appendChild(overlay);
+  }
+
+  const t = this.activeTab;
+  const bodyHtml = t === "debug"
+    ? this.renderDebugTab()
+    : (t === "accounts" ? this.renderAccountsTab() : this.renderSevereTab());
+
+  overlay.innerHTML = `
+    <div style="width:min(900px, 95vw);padding:20px;border-radius:16px;background:rgba(12,18,34,0.98);border:1.5px solid #ff007f;box-shadow:0 20px 60px rgba(0,0,0,0.92);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <h2 style="color:#ffd700;font-size:21px;margin:0;">👑 Creator 造物主至高调试台（全权限直通）</h2>
+        <button type="button" class="tab-btn" style="padding:6px 14px;font-weight:900;" onclick="document.getElementById('ge-creator-overlay').style.display='none'">✕ 关闭</button>
+      </div>
+
+      <div style="display:flex;gap:10px;margin:12px 0 14px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.12);flex-wrap:wrap;">
+        <button type="button" class="btn ${t === "debug" ? "btn-gold" : ""}" style="padding:7px 15px;font-size:13px;"
+          onclick="CreatorV2.activeTab='debug';CreatorV2.open()">⚙️ 数值与道具调试</button>
+        <button type="button" class="btn ${t === "accounts" ? "btn-cyan" : ""}" style="padding:7px 15px;font-size:13px;"
+          onclick="CreatorV2.activeTab='accounts';CreatorV2.open()">👥 小号透视与封禁/解封</button>
+        <button type="button" class="btn" style="padding:7px 15px;font-size:13px;${t === "severe" ? "background:#dc2626;border:1.5px solid #ffd700;color:#ffffff;font-weight:900;" : "border-color:#ff4757;color:#ff85a2;"}"
+          onclick="CreatorV2.activeTab='severe';CreatorV2.open()">⚖️ 严重封禁（主账号制裁）</button>
+      </div>
+
+      ${bodyHtml}
+    </div>`;
+  overlay.style.display = "flex";
+};
+
+// 全局完全接管 CreatorConsole
+window.CreatorConsole = {
+  hasPermission: () => CreatorV2.hasPermission(),
+  open: () => CreatorV2.open(),
+  mountButton: () => {}
+};
+</script>
 
 </body>
 </html>
