@@ -16507,6 +16507,28 @@ window.addEventListener("DOMContentLoaded", () => {
   }, true);
 })();
 </script>
+<script>
+/* ==========================================================================
+   终极直通修复：解除 #modal-universal 的 display:none 锁定，确保点 Creator 必定弹出
+   ========================================================================== */
+(function forceShowCreatorModal() {
+  if (typeof CreatorConsole === "undefined") return;
+
+  const _prevCreatorOpen = CreatorConsole.open.bind(CreatorConsole);
+  CreatorConsole.open = function() {
+    _prevCreatorOpen();
+
+    // 强制解除之前 clearStuckOverlays 遗留的 display:none 和 pointer-events:none 锁定
+    const modal = document.getElementById("modal-universal");
+    if (modal) {
+      modal.style.display = "flex";
+      modal.style.pointerEvents = "auto";
+      modal.style.zIndex = "99998";
+      modal.classList.add("open");
+    }
+  };
+})();
+</script>
 
 </body>
 </html>
