@@ -22020,6 +22020,210 @@ document.addEventListener("click", function(e) {
   window.addEventListener("DOMContentLoaded", replaceNavCreatorButton);
 })();
 </script>
+<style>
+/* 战时硬隐藏：战斗画面激活时，绝不允许出现任何真实评分详解按钮 */
+#screen-battle .btn-real-perf-detail,
+#screen-battle .btn-modal-perf-detail,
+#screen-battle .btn-wep-detail,
+body.ge-in-battle .btn-real-perf-detail {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   反逃跑安全锁：战斗时彻底隐藏【真实评分详解】+ 强行拦截战中打开任何详情页
+   ========================================================================== */
+(function lockWeaponDetailDuringBattle() {
+  function isCurrentlyInBattle() {
+    if (typeof MatchGuard !== "undefined" && MatchGuard.locked) return true;
+    const battleScreen = document.getElementById("screen-battle");
+    if (battleScreen && battleScreen.classList.contains("active")) return true;
+    return false;
+  }
+
+  // 1. 强行拦截详情页打开函数：对局进行中一律禁止打开
+  if (typeof window.OpenSafeWeaponDetail === "function") {
+    const _origSafeWD = window.OpenSafeWeaponDetail;
+    window.OpenSafeWeaponDetail = function(weaponName) {
+      if (isCurrentlyInBattle()) {
+        if (typeof Game !== "undefined" && Game.toast) {
+          Game.toast("⛔ 对局进行中，禁止查看战力详情或脱离战场！");
+        }
+        return;
+      }
+      return _origSafeWD(weaponName);
+    };
+  }
+
+  if (typeof WeaponDetailView !== "undefined" && typeof WeaponDetailView.open === "function") {
+    const _origWDV = WeaponDetailView.open.bind(WeaponDetailView);
+    WeaponDetailView.open = function(weaponName) {
+      if (isCurrentlyInBattle()) {
+        if (typeof Game !== "undefined" && Game.toast) {
+          Game.toast("⛔ 对局进行中，禁止查看战力详情或脱离战场！");
+        }
+        return;
+      }
+      return _origWDV(weaponName);
+    };
+  }
+
+  // 2. 捕获级前置拦截：战斗画面内任何试图点击详情按钮的行为一律阻断并销毁按钮
+  document.addEventListener("click", function(e) {
+    const btn = e.target.closest(".btn-real-perf-detail, .btn-modal-perf-detail, .btn-wep-detail");
+    if (!btn) return;
+    if (isCurrentlyInBattle() || btn.closest("#screen-battle")) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      btn.remove();
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast("⛔ 战斗中无法打开兵器详情！");
+      }
+    }
+  }, true);
+
+  // 3. 每次进入战斗或出招刷新时，主动清理战斗界面的所有详情按钮并同步 body 战斗状态标记
+  function cleanBattleDetailButtons() {
+    const inBat = isCurrentlyInBattle();
+    document.body.classList.toggle("ge-in-battle", inBat);
+    const battleScreen = document.getElementById("screen-battle");
+    if (battleScreen) {
+      battleScreen.querySelectorAll(".btn-real-perf-detail, .btn-modal-perf-detail, .btn-wep-detail").forEach(b => b.remove());
+    }
+  }
+
+  if (typeof Game !== "undefined") {
+    ["startBattle", "renderBattle", "pickMove"].forEach(fn => {
+      if (typeof Game[fn] === "function") {
+        const _orig = Game[fn].bind(Game);
+        Game[fn] = function(...args) {
+          const res = _orig(...args);
+          cleanBattleDetailButtons();
+          return res;
+        };
+      }
+    });
+  }
+
+  setInterval(cleanBattleDetailButtons, 800);
+})();
+</script>
+<script>
+/* ==========================================================================
+   最高优先级【强制退出 / 恶意逃跑】双端即时结束战斗与逃跑方严厉扣分仲裁系统
+   ========================================================================== */
+const ForceQuitArbiter = {
+  // 对逃跑方执行严厉扣分与战绩归档，并立即结束我方战斗
+  executeLocalForceQuit(reasonText = "战斗中途强制退出") {
+    if (typeof MatchGuard !== "undefined") {
+      MatchGuard.isForceQuit = true;
+      MatchGuard.isSurrender = true;
+      MatchGuard.locked = false;
+    }
+
+    // 1. 若处于跨设备联机模式，立即通过最高优先级信令通知对手“我方强退，对手直接获胜”
+    const isOnline = Boolean(typeof OnlinePVP !== "undefined" && OnlinePVP.active);
+    if (isOnline && typeof OnlinePVP.send === "function") {
+      try {
+        OnlinePVP.send({
+          type: "FORCE_QUIT_SURRENDER",
+          fromUid: DeviceProfile?.data?.accountUid || "",
+          reason: reasonText,
+          ts: Date.now()
+        });
+      } catch (e) {}
+    }
+
+    // 2. 立即对逃跑方执行严厉扣分（信誉分 -12、排位扣星/巅峰重扣、本局数字评分锁定 0.1 分）
+    const d = typeof DeviceProfile !== "undefined" ? DeviceProfile.data : null;
+    const subMode = typeof Game !== "undefined" ? (Game.subMode || "CASUAL") : "CASUAL";
+    let penaltySummary = "信誉分 -12";
+
+    if (d) {
+      d.creditScore = Math.max(0, (Number(d.creditScore ?? 100)) - 12);
+      d.credit = d.creditScore;
+      d.creditExp = (Number(d.creditExp) || 0) - 150;
+
+      if (subMode === "PEAK") {
+        const dropPts = 28;
+        d.peakPoints = Math.max(0, (Number(d.peakPoints) || 0) - dropPts);
+        d.peak = d.peakPoints;
+        d.peakScore = d.peakPoints;
+        d.peakEnergy = 0;
+        penaltySummary += `、巅峰积分 -${dropPts} 分`;
+      } else if (subMode === "RANKED" || subMode === "CASUAL_SETTLED") {
+        if ((Number(d.rankStars) || 0) > 0) {
+          d.rankStars = Math.max(0, Number(d.rankStars) - 1);
+          d.stars = d.rankStars;
+        }
+        d.rankPoints = 0;
+        penaltySummary += `、排位段位 -1★`;
+      }
+
+      // 标记已扣分防止 endMatch 重复二次叠加扣星，同时清除断线强拉快照
+      d._forceQuitPenaltyApplied = true;
+      DeviceProfile.save();
+    }
+
+    try { localStorage.removeItem("GE_V10_HF_MATCH_SNAP"); } catch (e) {}
+
+    // 3. 立即终止双方战斗并弹出战败惩罚结算面板
+    if (typeof Game !== "undefined" && typeof Game.endMatch === "function") {
+      Game.endMatch(false, `🚨 你已执行【强制退出】！系统判定逃跑战败（${penaltySummary} · 本局评分 0.1 分）`);
+    }
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    if (typeof CreditSystem !== "undefined" && CreditSystem.renderHomeWidget) CreditSystem.renderHomeWidget();
+  },
+
+  // 留守方收到对手强退信令后，1毫秒内直接判定我方获胜并结算奖励
+  handleOpponentForceQuit(msg) {
+    if (typeof MatchGuard !== "undefined") {
+      MatchGuard.locked = false;
+      MatchGuard.isForceQuit = false;
+    }
+    try { localStorage.removeItem("GE_V10_HF_MATCH_SNAP"); } catch (e) {}
+
+    if (typeof Game !== "undefined" && typeof Game.endMatch === "function") {
+      Game.endMatch(true, "🏆 对手在战斗中【强制退出】逃跑，系统判定你直接取得完胜！");
+    }
+  }
+};
+
+// 1. 最高优先级捕获阶段（capture: true）拦截所有【强制退出 / 投降】按钮，确保点击瞬间秒执行
+document.addEventListener("click", function(e) {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  const txt = (btn.textContent || "").trim();
+
+  if (txt.includes("强制退出") || txt.includes("强行退出") || btn.id === "btn-force-quit") {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+
+    const ok = confirm("⚠️ 确定要【强制退出】当前对局吗？\n\n警告：强制退出将立即判负，双方战斗即刻结束，并扣除你的信誉分（-12分）及对应段位星数/巅峰积分！");
+    if (!ok) return;
+
+    ForceQuitArbiter.executeLocalForceQuit("主动点击强制退出");
+  }
+}, true);
+
+// 2. 挂载到联机消息接收总线：对手一旦强退，我方画面瞬间结束战斗并判胜
+(function hookOnlineForceQuitSignal() {
+  if (typeof OnlinePVP === "undefined") return;
+  const _origOnMsg = typeof OnlinePVP.onMessage === "function" ? OnlinePVP.onMessage.bind(OnlinePVP) : null;
+  OnlinePVP.onMessage = function(data) {
+    if (data && data.type === "FORCE_QUIT_SURRENDER") {
+      ForceQuitArbiter.handleOpponentForceQuit(data);
+      return;
+    }
+    if (_origOnMsg) _origOnMsg(data);
+  };
+})();
+</script>
 
 </body>
 </html>
