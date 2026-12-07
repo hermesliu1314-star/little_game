@@ -12064,6 +12064,830 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 })();
 </script>
+<style>
+#screen-turn-reveal {
+  position: fixed; inset: 0; z-index: 11500;
+  background: radial-gradient(circle at 50% 42%, rgba(16, 26, 48, 0.98), rgba(4, 7, 15, 0.99));
+  display: none; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: 22px 18px; backdrop-filter: blur(18px);
+}
+#screen-turn-reveal.active { display: flex; }
+.rev-stage-wrap {
+  position: relative; width: min(920px, 95vw); flex: 1; max-height: 64vh;
+  display: flex; align-items: stretch; justify-content: space-between;
+  border-radius: 18px; overflow: hidden;
+  border: 1.5px solid rgba(255, 215, 0, 0.4);
+  background: rgba(8, 12, 22, 0.92);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.88);
+}
+#rev-split-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.rev-side-panel {
+  position: relative; z-index: 2; width: 49%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 18px; text-align: center;
+}
+.rev-center-beam {
+  position: relative; z-index: 2; width: 3px;
+  background: linear-gradient(180deg, transparent, #00f2fe, #ffd700, #ff4757, transparent);
+  box-shadow: 0 0 18px #ffd700;
+}
+.rev-move-badge {
+  margin-top: 12px; padding: 14px 26px; border-radius: 14px;
+  background: rgba(12, 18, 34, 0.92);
+  border: 2px solid var(--m-col, #00f2fe);
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.8), 0 0 16px var(--m-col, #00f2fe);
+}
+</style>
+
+<script>
+const DedicatedTurnReveal = {
+  rafId: null, timerId: null, leftData: null, rightData: null,
+
+  clearNextTurnPreselect() {
+    Game.queuedMove = null; Game.wantSpec = false; Game.wantUlt = false; Game.turnLocked = false;
+    if (typeof OnlinePVP !== "undefined") OnlinePVP.myTurnLock = false;
+    const area = document.getElementById("battle-actions") || document.getElementById("screen-battle");
+    if (!area) return;
+    area.querySelectorAll("button").forEach(btn => {
+      const txt = btn.textContent || "";
+      if (txt.includes("强制退出") || txt.includes("投降")) return;
+      btn.disabled = false; btn.style.opacity = "1"; btn.style.pointerEvents = "auto";
+      btn.classList.remove("selected", "active", "queued");
+      if (txt.includes("已锁定出招")) btn.textContent = btn.dataset.origText || "⚔️ 确认回合";
+      if (txt.includes("已预选")) btn.textContent = txt.replace(/[\(（\[]?\s*已预选\s*[\)）\]]?/g, "").trim();
+    });
+    area.querySelectorAll(".queued-tag, .preselect-tag").forEach(el => el.remove());
+  },
+
+  open(rndNum, myMoveName, oppMoveName, mySkinObj = null, oppSkinObj = null, summaryText = "") {
+    if (typeof DualSplitReveal !== "undefined") DualSplitReveal.active = false;
+    document.getElementById("turn-reveal-overlay")?.classList.remove("show");
+    let screen = document.getElementById("screen-turn-reveal");
+    if (!screen) { screen = document.createElement("section"); screen.id = "screen-turn-reveal"; document.body.appendChild(screen); }
+
+    const p1Name = Game.p1 ? Game.p1.name : "我方", p2Name = Game.p2 ? Game.p2.name : "对手";
+    const lCol = mySkinObj ? mySkinObj.col : "#00f2fe", rCol = oppSkinObj ? oppSkinObj.col : "#ff4757";
+    this.leftData = { name: myMoveName, col: lCol }; this.rightData = { name: oppMoveName, col: rCol };
+
+    screen.innerHTML = `
+      <div style="text-align:center;">
+        <div style="font-size:12px;letter-spacing:3px;color:#ffd700;font-weight:900;">⚔️ 第 ${rndNum} 回合 · 双方出招交锋揭示 ⚔️</div>
+        <div style="font-size:13px;color:#cbd5e1;margin-top:4px;">${summaryText || "双方指令已揭晓，各自招式与涂装光效同步释放"}</div>
+      </div>
+      <div class="rev-stage-wrap">
+        <canvas id="rev-split-canvas"></canvas>
+        <div class="rev-side-panel">
+          <span class="badge-rt" style="--b-col:#00f2fe;font-size:12px;">🔵 我方 · ${p1Name}</span>
+          <div class="rev-move-badge" style="--m-col:${lCol};">
+            <div style="font-size:11px;color:#94a3b8;">本回合亮出招式</div>
+            <div style="font-size:28px;font-weight:900;color:${lCol};margin:6px 0;text-shadow:0 0 14px ${lCol};">${myMoveName}</div>
+            <div style="font-size:12px;color:#e2e8f0;">${mySkinObj ? `✦ 涂装：${mySkinObj.name}` : "✦ 本源兵器形态"}</div>
+          </div>
+        </div>
+        <div class="rev-center-beam"></div>
+        <div class="rev-side-panel">
+          <span class="badge-rt" style="--b-col:#ff4757;font-size:12px;">🔴 对手 · ${p2Name}</span>
+          <div class="rev-move-badge" style="--m-col:${rCol};">
+            <div style="font-size:11px;color:#94a3b8;">本回合亮出招式</div>
+            <div style="font-size:28px;font-weight:900;color:${rCol};margin:6px 0;text-shadow:0 0 14px ${rCol};">${oppMoveName}</div>
+            <div style="font-size:12px;color:#e2e8f0;">${oppSkinObj ? `✦ 涂装：${oppSkinObj.name}` : "✦ 本源兵器形态"}</div>
+          </div>
+        </div>
+      </div>
+      <button id="btn-close-reveal" class="btn btn-gold" style="min-width:210px;font-size:15px;" onclick="DedicatedTurnReveal.close()">▶ 进入下一回合 (5s)</button>`;
+
+    screen.classList.add("active");
+    try { AudioFX.play("fuse"); } catch (e) {}
+    this.startSplitCanvasLoop();
+
+    clearInterval(this.timerId);
+    let secLeft = 5;
+    this.timerId = setInterval(() => {
+      secLeft--;
+      const btn = document.getElementById("btn-close-reveal");
+      if (btn && secLeft > 0) btn.textContent = `▶ 进入下一回合 (${secLeft}s)`;
+      else this.close();
+    }, 1000);
+  },
+
+  close() {
+    clearInterval(this.timerId); cancelAnimationFrame(this.rafId);
+    document.getElementById("screen-turn-reveal")?.classList.remove("active");
+    this.clearNextTurnPreselect(); Game.renderBattle(); this.clearNextTurnPreselect();
+  }
+};
+</script>
+<script>
+DedicatedTurnReveal.startSplitCanvasLoop = function() {
+  cancelAnimationFrame(this.rafId);
+  const canvas = document.getElementById("rev-split-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const startT = performance.now();
+
+  const drawFrame = () => {
+    const wrap = canvas.parentElement;
+    if (!wrap || !document.getElementById("screen-turn-reveal")?.classList.contains("active")) return;
+    canvas.width = wrap.clientWidth; canvas.height = wrap.clientHeight;
+    const w = canvas.width, h = canvas.height, halfW = w / 2, cy = h * 0.5;
+    const t = (performance.now() - startT) * 0.004;
+    ctx.clearRect(0, 0, w, h);
+
+    const renderHalfFX = (clipX, centerX, col, dir) => {
+      ctx.save(); ctx.beginPath(); ctx.rect(clipX, 0, halfW, h); ctx.clip(); ctx.globalCompositeOperation = "lighter";
+      const grad = ctx.createRadialGradient(centerX, cy, 8, centerX, cy, halfW * 0.85);
+      grad.addColorStop(0, "rgba(255,255,255,0.22)"); grad.addColorStop(0.45, col + "55"); grad.addColorStop(1, "transparent");
+      ctx.fillStyle = grad; ctx.fillRect(clipX, 0, halfW, h);
+
+      ctx.save(); ctx.translate(centerX, cy); ctx.rotate(t * dir);
+      ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.strokeRect(-65, -65, 130, 130);
+      ctx.rotate(Math.PI / 4); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.4; ctx.strokeRect(-52, -52, 104, 104);
+      ctx.restore();
+
+      const waveX = centerX + dir * ((Math.sin(t * 2.5) * 0.5 + 0.5) * halfW * 0.45);
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(waveX, cy, 38, -0.8, 0.8); ctx.stroke();
+      ctx.restore();
+    };
+
+    renderHalfFX(0, halfW * 0.5, this.leftData?.col || "#00f2fe", 1);
+    renderHalfFX(halfW, halfW * 1.5, this.rightData?.col || "#ff4757", -1);
+    this.rafId = requestAnimationFrame(drawFrame);
+  };
+  drawFrame();
+};
+
+(function wireDedicatedTurnReveal() {
+  let capturedMyMove = "", capturedMyVault = false, capturedOppMove = "";
+
+  const _revPickMove = Game.pickMove.bind(Game);
+  Game.pickMove = function(kind, name, vIdx) {
+    if (this.turnLocked) return this.toast("🔒 本回合已锁定出招，无法修改！");
+    capturedMyMove = name || ""; capturedMyVault = kind === "VAULT";
+    _revPickMove(kind, name, vIdx);
+  };
+
+  const _revConfirmRound = Game.confirmRound.bind(Game);
+  Game.confirmRound = function() {
+    if (this.queuedMove && this.queuedMove.name) {
+      capturedMyMove = this.queuedMove.name; capturedMyVault = this.queuedMove.kind === "VAULT";
+    }
+    const rndBefore = this.rnd || 1;
+    if (typeof OnlinePVP !== "undefined" && OnlinePVP.active && capturedMyMove) {
+      OnlinePVP.send({ type: "EXACT_MOVE_NAME", rnd: rndBefore, name: capturedMyMove });
+    }
+    _revConfirmRound();
+
+    if ((!OnlinePVP || !OnlinePVP.active) && this.rnd > rndBefore) {
+      const logFirst = document.getElementById("battle-log")?.firstElementChild?.textContent || "";
+      const mList = logFirst.match(/【([^】]+)】/g) || [];
+      let realOpp = this.p2?.lastMove || "";
+      if (!realOpp && mList.length >= 2) {
+        const c1 = mList[0].replace(/[【】]/g, ""), c2 = mList[1].replace(/[【】]/g, "");
+        realOpp = (c1 === capturedMyMove) ? c2 : c1;
+      }
+      const mySk = DeviceProfile.getEquippedSkin(capturedMyMove, capturedMyVault);
+      DedicatedTurnReveal.clearNextTurnPreselect();
+      DedicatedTurnReveal.open(rndBefore, capturedMyMove || "蓄势", realOpp || "蓄势", mySk, null, logFirst);
+    }
+  };
+
+  if (typeof OnlinePVP !== "undefined" && typeof OnlinePVP.onMsg === "function") {
+    const _revOnMsg = OnlinePVP.onMsg.bind(OnlinePVP);
+    OnlinePVP.onMsg = function(msg) {
+      if (!msg || !msg.type) return;
+      if (msg.type === "EXACT_MOVE_NAME" && msg.name) { capturedOppMove = msg.name; return; }
+      if (msg.type === "TURN_LOCK" && msg.move?.name) capturedOppMove = msg.move.name;
+      if (msg.type === "ONLINE_MOVE_COMMIT" && msg.move?.name) capturedOppMove = msg.move.name;
+      if (msg.type === "ONLINE_ROUND_SETTLED") capturedOppMove = this.isHost ? (msg.clientMove || capturedOppMove) : (msg.hostMove || capturedOppMove);
+
+      const rndBefore = Game.rnd || 1;
+      _revOnMsg(msg);
+
+      if (Game.rnd > rndBefore) {
+        const logFirst = document.getElementById("battle-log")?.firstElementChild?.textContent || "";
+        let realOpp = capturedOppMove;
+        if (!realOpp) {
+          const mList = logFirst.match(/【([^】]+)】/g) || [];
+          if (mList.length >= 2) {
+            const c1 = mList[0].replace(/[【】]/g, ""), c2 = mList[1].replace(/[【】]/g, "");
+            realOpp = (c1 === capturedMyMove) ? c2 : c1;
+          }
+        }
+        const mySk = DeviceProfile.getEquippedSkin(capturedMyMove, capturedMyVault);
+        DedicatedTurnReveal.clearNextTurnPreselect();
+        DedicatedTurnReveal.open(rndBefore, capturedMyMove || "蓄势", realOpp || "蓄势", mySk, null, logFirst);
+        capturedOppMove = "";
+      }
+    };
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   1. 恢复【👑 Creator 造物主后台】全权限入口与一键数值调试控制台
+   ========================================================================== */
+const CreatorConsole = {
+  mountButton() {
+    const navTabs = document.querySelector("#global-navbar .nav-tabs") || document.getElementById("global-navbar");
+    if (!navTabs) return;
+    let btn = document.getElementById("nav-btn-creator");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.id = "nav-btn-creator";
+      btn.className = "nav-btn";
+      btn.style.cssText = "border:1.5px solid #ff007f;color:#ffd700;background:rgba(255,0,127,0.16);font-weight:900;opacity:1 !important;pointer-events:auto !important;";
+      btn.textContent = "👑 Creator";
+      navTabs.appendChild(btn);
+    }
+    btn.disabled = false;
+    btn.style.display = "inline-flex";
+    btn.onclick = () => this.open();
+  },
+
+  open() {
+    const d = DeviceProfile.data;
+    const wList = ["刀", "枪", "双枪", "小龙", "大龙", "雷", "过载爆破", "噬魂", "陨星", "圣剑", "终焉创世", "融合神兵"];
+    const box = document.getElementById("modal-uni-box");
+    if (!box) return;
+
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ff007f;padding-bottom:8px;">
+        <h2 style="color:#ffd700;">👑 Creator 造物主至高调试台（全权限直通）</h2>
+        <button class="btn" onclick="Game.closeModals()">✕ 关闭</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:10px;max-height:66vh;overflow-y:auto;">
+        <!-- 1. 排位与巅峰调试 -->
+        <div class="glass-panel" style="padding:10px;border:1px solid #00f2fe;">
+          <h4 style="color:#00f2fe;margin-bottom:6px;">🏆 排位星数 & 巅峰积分能量</h4>
+          <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center;">
+            <span style="font-size:12px;">总星数:</span>
+            <input id="cr-stars" type="number" value="${d.rankStars || 0}" style="width:70px;padding:4px;background:#090d16;color:#fff;border:1px solid #334155;">
+            <span style="font-size:12px;">积分:</span>
+            <input id="cr-rpts" type="number" value="${d.rankPoints || 0}" style="width:60px;padding:4px;background:#090d16;color:#fff;border:1px solid #334155;">
+          </div>
+          <div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;">
+            <span style="font-size:12px;">巅峰分:</span>
+            <input id="cr-peak" type="number" value="${d.peakPoints || 0}" style="width:70px;padding:4px;background:#090d16;color:#fff;border:1px solid #334155;">
+            <span style="font-size:12px;">能量:</span>
+            <input id="cr-pen" type="number" value="${d.peakEnergy || 0}" style="width:60px;padding:4px;background:#090d16;color:#fff;border:1px solid #334155;">
+          </div>
+          <button class="btn btn-cyan" style="width:100%;" onclick="CreatorConsole.applyRankAndPeak()">✔ 应用段位与巅峰数值</button>
+        </div>
+
+        <!-- 2. 信誉分与星级经验调试 -->
+        <div class="glass-panel" style="padding:10px;border:1px solid #2ecc71;">
+          <h4 style="color:#2ecc71;margin-bottom:6px;">🛡️ 信誉分 (0~100) & 星级经验</h4>
+          <div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;">
+            <span style="font-size:12px;">信誉分:</span>
+            <input id="cr-credit" type="number" min="0" max="100" value="${d.creditScore ?? 100}" style="width:65px;padding:4px;background:#090d16;color:#fff;border:1px solid #334155;">
+            <span style="font-size:12px;">经验:</span>
+            <input id="cr-cexp" type="number" min="-1500" max="12000" value="${d.creditExp ?? 0}" style="width:75px;padding:4px;background:#090d16;color:#fff;border:1px solid #334155;">
+          </div>
+          <button class="btn btn-gold" style="width:100%;" onclick="CreatorConsole.applyCredit()">✔ 应用信誉分与星级</button>
+        </div>
+
+        <!-- 3. 武器表现分与熟练度调试 -->
+        <div class="glass-panel" style="padding:10px;border:1px solid #a29bfe;">
+          <h4 style="color:#a29bfe;margin-bottom:6px;">⚔️ 武器表现分 & 熟练度调控</h4>
+          <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center;">
+            <select id="cr-wep" style="padding:4px;background:#090d16;color:#ffd700;border:1px solid #334155;">
+              ${wList.map(w => `<option value="${w}">${w}</option>`).join("")}
+            </select>
+            <input id="cr-perf" type="number" placeholder="注入表现分" value="1500" style="width:95px;padding:4px;background:#090d16;color:#fff;border:1px solid #334155;">
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-purple" style="flex:1;" onclick="CreatorConsole.injectPerf()">注入表现分</button>
+            <button class="btn" style="flex:1;" onclick="if(typeof PerfScoreSystem!=='undefined'){PerfScoreSystem.runWeeklyPrune(true);}">立即周清10%</button>
+          </div>
+        </div>
+
+        <!-- 4. 资产与全图鉴快捷解锁 -->
+        <div class="glass-panel" style="padding:10px;border:1px solid #ffd700;">
+          <h4 style="color:#ffd700;margin-bottom:6px;">💎 资产注入 & 全皮肤/道具解锁</h4>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-gold" onclick="DeviceProfile.data.gold=(DeviceProfile.data.gold||0)+50000;DeviceProfile.data.diamonds=(DeviceProfile.data.diamonds||0)+5000;DeviceProfile.save();Game.syncTopBar();Game.toast('💰 已注入 50000 金币 + 5000 钻石！')">+5万金 / +5千钻</button>
+            <button class="btn btn-cyan" onclick="CreatorConsole.unlockAllSkins()">👑 解锁全皮肤与称号</button>
+            <button class="btn" onclick="if(!DeviceProfile.data.bag)DeviceProfile.data.bag={};DeviceProfile.data.bag.rank_bonus_card=(DeviceProfile.data.bag.rank_bonus_card||0)+10;DeviceProfile.data.bag.rank_protect_card=(DeviceProfile.data.bag.rank_protect_card||0)+10;DeviceProfile.save();Game.toast('🎫 已发放加分卡×10 + 保护卡×10！')">+10张排位双卡</button>
+          </div>
+        </div>
+      </div>`;
+    document.getElementById("modal-universal").classList.add("open");
+  },
+
+  applyRankAndPeak() {
+    const d = DeviceProfile.data;
+    d.rankStars = Math.max(0, Number(document.getElementById("cr-stars")?.value || 0));
+    d.rankPoints = Math.max(0, Math.min(99, Number(document.getElementById("cr-rpts")?.value || 0)));
+    d.peakPoints = Math.max(0, Number(document.getElementById("cr-peak")?.value || 0));
+    d.peakEnergy = Math.max(0, Number(document.getElementById("cr-pen")?.value || 0));
+    DeviceProfile.save();
+    Game.syncTopBar();
+    if (typeof BigEmblems !== "undefined") BigEmblems.renderHomeShowcase();
+    Game.toast("✔ 已同步更新排位段位、升星积分与巅峰数值！");
+  },
+
+  applyCredit() {
+    const d = DeviceProfile.data;
+    d.creditScore = Math.max(0, Math.min(100, Number(document.getElementById("cr-credit")?.value ?? 100)));
+    d.creditExp = Math.max(-1500, Math.min(12000, Number(document.getElementById("cr-cexp")?.value ?? 0)));
+    DeviceProfile.save();
+    if (typeof CreditSystem !== "undefined") CreditSystem.renderHomeWidget();
+    Game.toast("✔ 已同步更新信誉分与信誉星级！");
+  },
+
+  injectPerf() {
+    const w = document.getElementById("cr-wep")?.value || "刀";
+    const val = Math.max(1, Number(document.getElementById("cr-perf")?.value || 500));
+    if (typeof PerfScoreSystem !== "undefined") {
+      PerfScoreSystem.recordMatchScore(w, 15.5, val);
+      Game.toast(`✔ 已为【${w}】注入 ${val} 表现分（当前上限 ${PerfScoreSystem.getMaxCap()}）！`);
+    }
+  },
+
+  unlockAllSkins() {
+    const d = DeviceProfile.data;
+    if (typeof WEAPON_SKINS !== "undefined") d.ownedSkins = WEAPON_SKINS.map(s => s.id);
+    if (typeof TITLES_DB !== "undefined") d.unlockedTitles = TITLES_DB.map(t => t.name);
+    DeviceProfile.save();
+    Game.syncTopBar();
+    Game.toast("👑 已解锁全套武器皮肤（含五大珍品典藏）与全部荣耀称号！");
+  }
+};
+
+window.addEventListener("DOMContentLoaded", () => {
+  CreatorConsole.mountButton();
+  setInterval(() => CreatorConsole.mountButton(), 1500);
+});
+</script>
+<script>
+/* ==========================================================================
+   2. 多维度 0.1 精度数字评分（0.1 ~ 18.0 严格决定等第）& 投降单方零分保护
+   ========================================================================== */
+(function installMultiDimNumericRating() {
+  if (typeof RatingEngine !== "undefined") {
+    // 严格映射：等第完全跟随数字评分 (0.1 -> 18.0)
+    RatingEngine.scoreToGrade = function(numScore) {
+      const n = Number(Number(numScore).toFixed(1));
+      if (n <= 3.0)  return { grade: "C",   col: "#94a3b8", mult: 0.60 };
+      if (n <= 6.0)  return { grade: "B",   col: "#38bdf8", mult: 0.85 };
+      if (n <= 9.0)  return { grade: "A",   col: "#2ecc71", mult: 1.00 };
+      if (n <= 12.0) return { grade: "S",   col: "#a29bfe", mult: 1.25 };
+      if (n <= 15.0) return { grade: "SS",  col: "#ffd700", mult: 1.50 };
+      return                { grade: "SSS", col: "#ff007f", mult: 1.85 }; // 15.1 -> 18.0
+    };
+
+    // 多维度 0.1 精度综合考评（输出、防守生存、回合节奏、资源博弈、终结收割、惜败韧性）
+    RatingEngine.evaluate = function(isVictory, p1, p2, rnd, directKillUsed) {
+      const dmgOut = Number(p2?.dmgTaken || 0);
+      const dmgIn  = Number(p1?.dmgTaken || 0);
+      const safeRnd = Math.max(1, Number(rnd || 1));
+      const curHp = Math.max(0, Number(p1?.hp || 0));
+      const maxHp = Math.max(1, Number(p1?.maxHp || 2));
+      const resLeft = Number(p1?.res || 0) + Number(p1?.energy || 0);
+
+      // 维度1：基础胜负底分（胜 5.4 / 负 3.2）
+      let score = isVictory ? 5.4 : 3.2;
+
+      // 维度2：有效净伤害输出效率（最高 +5.8，按每回合伤害密度精细计算到 0.1）
+      const dmgPerTurn = dmgOut / safeRnd;
+      score += Math.min(5.8, dmgOut * 1.65 + dmgPerTurn * 1.4);
+
+      // 维度3：防守生存与血量健康度（无伤完胜 +2.4；残血险胜 +0.8；受击按比例扣减）
+      if (isVictory && dmgIn === 0) {
+        score += 2.4;
+      } else {
+        score += (curHp / maxHp) * 1.1 - Math.max(0, (dmgIn - 1) * 0.75);
+      }
+
+      // 维度4：回合节奏与惜败韧性（速胜奖励 / 惜败长回合缠斗韧性加分，按每回合 0.35 精细累加）
+      if (isVictory && safeRnd <= 6) {
+        score += (7 - safeRnd) * 0.35;
+      } else if (!isVictory && safeRnd >= 4) {
+        score += Math.min(3.8, (safeRnd - 3) * 0.45);
+      }
+
+      // 维度5：资源运转与奥义/天赋博弈利用率（依据剩余能量与战斗活跃度微调 0.1~1.3 分）
+      const tacticalBonus = Math.min(1.3, (safeRnd * 0.12) + Math.min(0.6, resLeft * 0.15));
+      score += tacticalBonus;
+
+      // 维度6：高阶兵器终结一击收割高光（+1.3）
+      if (directKillUsed && isVictory) score += 1.3;
+
+      // 精确钳制在 0.1 ~ 18.0 并保留 1 位小数，等第严格由数字映射决定
+      const finalNum = Number(Math.max(0.1, Math.min(18.0, score)).toFixed(1));
+      const tier = this.scoreToGrade(finalNum);
+
+      return {
+        numScore: finalNum,
+        rawPoints: finalNum,
+        grade: tier.grade,
+        col: tier.col,
+        mult: tier.mult
+      };
+    };
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   3. 武器表现分系统：排位大段位上限(5000起至曜阳50星) + 巅峰每100分+5% + 每周清最低10%场次
+   ========================================================================== */
+const PerfScoreSystem = {
+  BASE_START_CAP: 5000,
+
+  ensureData() {
+    const d = DeviceProfile.data;
+    if (!d.weaponPerfLogs) d.weaponPerfLogs = {}; // weaponName -> [ { score: 14.2, gain: 68, ts: ... }, ... ]
+    if (!d.perfWeekStamp) d.perfWeekStamp = this.getCurrentWeekKey();
+    this.runWeeklyPrune(false);
+    return d;
+  },
+
+  // 获取当前自然周唯一标识（如 "2026-W49"）
+  getCurrentWeekKey() {
+    const now = new Date();
+    const startOfYear = new Date(now.getFullYear(), 0, 1);
+    const days = Math.floor((now - startOfYear) / 86400000);
+    const weekNum = Math.ceil((days + startOfYear.getDay() + 1) / 7);
+    return `${now.getFullYear()}-W${weekNum}`;
+  },
+
+  // 计算排位大段位基础上限：初始5000，每升1个大段位+200，到达【曜阳50星】（93+50=143总星）截止
+  getRankedBaseCap(totalStars = Number(DeviceProfile.data?.rankStars || 0)) {
+    const s = Math.max(0, Math.floor(totalStars));
+    // 各大段位累计总星门槛：0萤火, 6晨曦, 15碎金, 27琉璃, 43皓月, 68银河, 93曜阳, 143曜阳50星封顶
+    const majorThresholds =;
+    let bonusSteps = 0;
+    for (const th of majorThresholds) {
+      if (s >= th) bonusSteps++;
+    }
+    // 最多 7 阶增幅（5000 + 7 * 200 = 6400 封顶）
+    return this.BASE_START_CAP + bonusSteps * 200;
+  },
+
+  // 计算巅峰上限百分比加成：初始 100%，每上升 100 巅峰分 +5%
+  getPeakCapMultiplier(peakPts = Number(DeviceProfile.data?.peakPoints || 0)) {
+    const p = Math.max(0, Math.floor(peakPts));
+    const hundreds = Math.floor(p / 100);
+    return 1 + hundreds * 0.05; // 1.00 = 100%, 1.05 = 105%...
+  },
+
+  // 最终武器表现分实时上限 = ⌊排位大段位基础上限 × 巅峰上限百分比⌋
+  getMaxCap() {
+    const baseCap = this.getRankedBaseCap();
+    const mult = this.getPeakCapMultiplier();
+    return Math.floor(baseCap * mult);
+  },
+
+  // 获取指定武器当前有效表现分（由历史场次累计并钳制在当前实时上限内）
+  getWeaponPerf(weaponName) {
+    const d = this.ensureData();
+    const logs = d.weaponPerfLogs[weaponName] || [];
+    const sum = logs.reduce((acc, item) => acc + (Number(item.gain) || 0), 0);
+    return Math.min(this.getMaxCap(), Math.max(0, Math.round(sum)));
+  },
+
+  // 王者荣耀式阶梯涨分：本局数字评分越高，一次给的表现分越多（接近上限时平滑衰减）
+  calcSingleMatchGain(weaponName, numScore, isVictory) {
+    const maxCap = this.getMaxCap();
+    const curPerf = this.getWeaponPerf(weaponName);
+    if (curPerf >= maxCap) return 0;
+
+    // 评分越高基础给分越高（非线性放大：18.0分约给 115 分，12.0分约给 62 分，6.0分约给 22 分）
+    let rawGain = Math.pow(Math.max(0.1, numScore), 1.48) * 1.65;
+    if (!isVictory) rawGain *= 0.45; // 惜败高评分也可获少量表现分，但投降方在外部已拦截为 0
+
+    // 接近上限时的平滑衰减系数（距上限越近涨得越稳）
+    const remainRatio = Math.max(0.15, (maxCap - curPerf) / maxCap);
+    const finalGain = Math.max(1, Math.round(rawGain * (0.45 + 0.55 * remainRatio)));
+    return Math.min(maxCap - curPerf, finalGain);
+  },
+
+  // 记录本局该武器的数字评分与表现分增量
+  recordMatchScore(weaponName, numScore, forcedGain = null) {
+    if (!weaponName) return 0;
+    const d = this.ensureData();
+    if (!d.weaponPerfLogs[weaponName]) d.weaponPerfLogs[weaponName] = [];
+    const gain = forcedGain !== null ? forcedGain : this.calcSingleMatchGain(weaponName, numScore, true);
+    if (gain > 0) {
+      d.weaponPerfLogs[weaponName].push({
+        score: Number(numScore.toFixed(1)),
+        gain,
+        ts: Date.now()
+      });
+      DeviceProfile.save();
+    }
+    return gain;
+  },
+
+  // 每周自动清空 10%（向最近整数取整 Math.round）评分最低的场次
+  runWeeklyPrune(forceManual = false) {
+    const d = DeviceProfile.data;
+    if (!d || !d.weaponPerfLogs) return;
+    const curWeek = this.getCurrentWeekKey();
+    if (!forceManual && d.perfWeekStamp === curWeek) return;
+
+    d.perfWeekStamp = curWeek;
+    let totalPrunedMatches = 0;
+
+    Object.keys(d.weaponPerfLogs).forEach(wName => {
+      const list = d.weaponPerfLogs[wName];
+      if (!Array.isArray(list) || list.length === 0) return;
+
+      // 向最近的整数取整 (Math.round)：如 14 场 -> 14 * 0.1 = 1.4 -> 清空 1 场；15 场 -> 1.5 -> 清空 2 场
+      const dropCount = Math.round(list.length * 0.10);
+      if (dropCount > 0) {
+        // 按本局数字评分从低到高排序，移除评分最低的 dropCount 场
+        list.sort((a, b) => (a.score || 0) - (b.score || 0));
+        list.splice(0, dropCount);
+        totalPrunedMatches += dropCount;
+      }
+    });
+
+    DeviceProfile.save();
+    if (forceManual) {
+      Game.toast(`🧹 已执行周度表现分清算：剔除了各兵器评分最低的 10% 场次（共 ${totalPrunedMatches} 场）！`);
+    }
+  }
+};
+
+// 接管战后结算：展示【0.1精度数字评分 -> 等第】与【武器表现分增量/实时上限】，且投降方严格不加分
+const _perfEndMatch = Game.endMatch.bind(Game);
+Game.endMatch = function(p1Won, lastMsg) {
+  const usedWep = this.lastUsedWeapon || "刀";
+  const isDirectKillWin = Boolean(p1Won && this.p2?.hp <= 0 && this.lastUsedWeapon);
+  const evalRes = RatingEngine.evaluate(p1Won, this.p1, this.p2, this.rnd, isDirectKillWin);
+
+  // 仅当【我方主动投降】或【第1回合强制退出】时，我方表现分严格为 0；未投降获胜方正常加分！
+  const iSurrendered = Boolean(typeof MatchGuard !== "undefined" && MatchGuard.isSurrender && !p1Won);
+  const isForceQuit  = Boolean(typeof MatchGuard !== "undefined" && MatchGuard.isForceQuit);
+
+  let perfGain = 0;
+  if (!iSurrendered && !isForceQuit && typeof OnlinePVP !== "undefined" && OnlinePVP.active) {
+    const rawGain = PerfScoreSystem.calcSingleMatchGain(usedWep, evalRes.numScore, p1Won);
+    perfGain = PerfScoreSystem.recordMatchScore(usedWep, evalRes.numScore, rawGain);
+  }
+
+  // 若为对手投降让我方获胜，临时清除投降标志使我方正常完成所有战后奖励结算
+  const prevSurFlag = typeof MatchGuard !== "undefined" ? MatchGuard.isSurrender : false;
+  if (typeof MatchGuard !== "undefined" && !iSurrendered && p1Won) {
+    MatchGuard.isSurrender = false;
+  }
+
+  _perfEndMatch(p1Won, lastMsg);
+
+  if (typeof MatchGuard !== "undefined") MatchGuard.isSurrender = prevSurFlag;
+
+  setTimeout(() => {
+    const box = document.getElementById("modal-uni-box");
+    if (!box) return;
+
+    const oldBanner = box.querySelector("#numeric-rating-banner");
+    if (oldBanner) oldBanner.remove();
+
+    const curPerf = PerfScoreSystem.getWeaponPerf(usedWep);
+    const maxCap = PerfScoreSystem.getMaxCap();
+    const peakPct = Math.round(PerfScoreSystem.getPeakCapMultiplier() * 100);
+
+    const banner = document.createElement("div");
+    banner.id = "numeric-rating-banner";
+    banner.style.cssText = `margin:8px auto 10px;padding:10px 16px;border-radius:12px;background:rgba(15,23,42,0.94);border:1.5px solid ${evalRes.col};display:flex;flex-direction:column;gap:6px;align-items:center;`;
+    banner.innerHTML = `
+      <div style="display:flex;align-items:center;gap:12px;">
+        <span style="font-size:13px;color:#cbd5e1;">本局数字评分：</span>
+        <b style="font-size:24px;color:${evalRes.col};text-shadow:0 0 10px ${evalRes.col};">${evalRes.numScore.toFixed(1)} <span style="font-size:12px;color:#94a3b8;">/ 18.0</span></b>
+        <span style="padding:2px 10px;border-radius:6px;background:${evalRes.col}22;border:1px solid ${evalRes.col};color:${evalRes.col};font-weight:900;font-size:15px;">
+          等第 ${evalRes.grade}
+        </span>
+      </div>
+      <div style="font-size:12.5px;color:#e2e8f0;">
+        ⚔️ 主战兵器【<b style="color:#ffd700;">${usedWep}</b>】表现分：
+        ${iSurrendered || isForceQuit
+          ? `<b style="color:#ff9f43;">+0（主动投降/强退不计分）</b>`
+          : `<b style="color:#2ecc71;">+${perfGain}</b>（当前 ${curPerf} / 上限 ${maxCap} · 巅峰上限加成 ${peakPct}%）`}
+      </div>`;
+
+    const h2 = box.querySelector("h2");
+    if (h2) h2.insertAdjacentElement("afterend", banner);
+    else box.prepend(banner);
+  }, 95);
+};
+
+window.addEventListener("DOMContentLoaded", () => {
+  PerfScoreSystem.ensureData();
+});
+</script>
+<style>
+#screen-weapon-detail {
+  position: fixed; inset: 0; z-index: 10800;
+  background: radial-gradient(circle at 50% 25%, rgba(18, 28, 54, 0.98), rgba(5, 8, 16, 0.99));
+  display: none; flex-direction: column; align-items: center;
+  padding: 18px 16px; overflow-y: auto; backdrop-filter: blur(18px);
+}
+#screen-weapon-detail.active { display: flex; }
+.wd-container { width: min(860px, 96vw); display: flex; flex-direction: column; gap: 14px; }
+.wd-stat-card {
+  padding: 14px 18px; border-radius: 14px;
+  background: rgba(12, 18, 34, 0.92); border: 1px solid rgba(255, 215, 0, 0.28);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.75);
+}
+.wd-bar-bg {
+  width: 100%; height: 10px; border-radius: 999px; background: #050811;
+  border: 1px solid #334155; overflow: hidden; margin-top: 6px;
+}
+</style>
+
+<script>
+const WeaponDetailView = {
+  open(weaponName) {
+    if (!weaponName) return;
+    let screen = document.getElementById("screen-weapon-detail");
+    if (!screen) {
+      screen = document.createElement("section");
+      screen.id = "screen-weapon-detail";
+      document.body.appendChild(screen);
+    }
+
+    const d = DeviceProfile.data || {};
+    const profVal = Number(d.weaponProf?.[weaponName] || 0);
+    const profInfo = typeof ProficiencySystem !== "undefined"
+      ? ProficiencySystem.parse(profVal)
+      : { title: "沉睡未醒", col: "#e2e8f0", lv: 0 };
+
+    const totalStars = Number(d.rankStars || 0);
+    const peakPts = Number(d.peakPoints || 0);
+    const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(totalStars) : { fullTitle: "萤火 I · 0★" };
+    const pk = typeof RankConfig !== "undefined" ? RankConfig.parsePeak(peakPts) : { title: "寄世蜉蝣", col: "#94a3b8" };
+
+    const rankedBaseCap = typeof PerfScoreSystem !== "undefined" ? PerfScoreSystem.getRankedBaseCap(totalStars) : 5000;
+    const peakMult = typeof PerfScoreSystem !== "undefined" ? PerfScoreSystem.getPeakCapMultiplier(peakPts) : 1.0;
+    const peakPct = Math.round(peakMult * 100);
+    const finalMaxCap = typeof PerfScoreSystem !== "undefined" ? PerfScoreSystem.getMaxCap() : 5000;
+    const curPerf = typeof PerfScoreSystem !== "undefined" ? PerfScoreSystem.getWeaponPerf(weaponName) : 0;
+
+    const fixedPeakBonus = typeof WeaponRealPoint !== "undefined" ? WeaponRealPoint.calcRawPeakBonus(peakPts) : 0;
+    const fixedPeakPctStr = (fixedPeakBonus * 100).toFixed(2);
+    const totalRealScore = typeof WeaponRealPoint !== "undefined"
+      ? WeaponRealPoint.getTotal(weaponName)
+      : Math.round(curPerf * (1 + fixedPeakBonus));
+
+    const logs = Array.isArray(d.weaponPerfLogs?.[weaponName]) ? d.weaponPerfLogs[weaponName].slice() : [];
+    const matchCount = logs.length;
+    const avgScore = matchCount > 0 ? (logs.reduce((s, it) => s + Number(it.score || 0), 0) / matchCount).toFixed(1) : "暂无对局";
+    const sortedLogs = logs.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+    const pruneCount = Math.round(sortedLogs.length * 0.10);
+    const fillPct = Math.min(100, Math.round((curPerf / Math.max(1, finalMaxCap)) * 100));
+
+    screen.innerHTML = `
+      <div class="wd-container">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid rgba(255,215,0,0.35);padding-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <button class="btn btn-cyan" onclick="WeaponDetailView.close()">◀ 返回兵器总览</button>
+          <div style="text-align:center;">
+            <span style="font-size:11px;color:#94a3b8;letter-spacing:2px;">神兵谱 · 荣耀战力档案</span>
+            <h2 style="color:#ffd700;font-size:22px;margin:2px 0;">⚔️ 【${weaponName}】真实评分详解</h2>
+          </div>
+          <span class="prof-badge" style="color:${profInfo.col};border-color:${profInfo.col};">
+            ${typeof ProficiencySystem !== "undefined" ? ProficiencySystem.getSVG(profInfo.lv) : ""}
+            <span>${profInfo.title} (${profVal})</span>
+          </span>
+        </div>
+
+        <div class="wd-stat-card" style="border-color:#ffd700;background:radial-gradient(circle at 50% 0%, rgba(255,215,0,0.16), rgba(12,18,34,0.95));">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+              <div style="font-size:12px;color:#94a3b8;">当前总真实评分（含固定巅峰加成）</div>
+              <div style="font-size:34px;font-weight:900;color:#ffd700;text-shadow:0 0 16px rgba(255,215,0,0.65);line-height:1.15;">
+                ${totalRealScore} <span style="font-size:13px;color:#00f2fe;font-weight:700;">战力分</span>
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:12px;color:#cbd5e1;">本周有效参战：<b style="color:#ffffff;">${matchCount}</b> 场</div>
+              <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">场均数字评分：<b style="color:#ff85a2;">${avgScore}</b> ${matchCount > 0 ? "/ 18.0" : ""}</div>
+            </div>
+          </div>
+          <div style="margin-top:12px;">
+            <div style="display:flex;justify-content:space-between;font-size:12.5px;">
+              <span style="color:#e2e8f0;">当前武器表现分：<b style="color:#00f2fe;font-size:15px;">${curPerf}</b> / <b style="color:#ffd700;">${finalMaxCap}</b>（实时总上限）</span>
+              <span style="color:#ffd700;font-weight:800;">${fillPct}%</span>
+            </div>
+            <div class="wd-bar-bg">
+              <div style="height:100%;width:${fillPct}%;background:linear-gradient(90deg,#00f2fe,#ffd700,#ff007f);box-shadow:0 0 12px #ffd700;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="wd-breakdown-slot"></div>
+      </div>`;
+
+    if (typeof WeaponDetailView.renderBreakdown === "function") {
+      WeaponDetailView.renderBreakdown({ rankedBaseCap, rk, peakPct, peakMult, pk, peakPts, fixedPeakPctStr, sortedLogs, pruneCount });
+    }
+    screen.classList.add("active");
+  },
+
+  close() {
+    document.getElementById("screen-weapon-detail")?.classList.remove("active");
+  }
+};
+</script>
+<script>
+WeaponDetailView.renderBreakdown = function(ctxData) {
+  const slot = document.getElementById("wd-breakdown-slot");
+  if (!slot) return;
+  const { rankedBaseCap, rk, peakPct, peakMult, pk, peakPts, fixedPeakPctStr, sortedLogs, pruneCount } = ctxData;
+
+  slot.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:14px;">
+      <div class="wd-stat-card">
+        <div style="font-size:12px;color:#00f2fe;font-weight:900;">① 排位大段位基础上限</div>
+        <div style="font-size:20px;font-weight:900;color:#ffffff;margin:4px 0;">${rankedBaseCap} <span style="font-size:12px;color:#94a3b8;">/ 6400 封顶</span></div>
+        <div style="font-size:11.5px;color:#94a3b8;line-height:1.5;">
+          当前段位：<b style="color:#00f2fe;">${rk.fullTitle}</b><br>
+          规则：初始 5000，每晋升 1 个大段位 +200（至曜阳 50 星截止）
+        </div>
+      </div>
+
+      <div class="wd-stat-card">
+        <div style="font-size:12px;color:#ff85a2;font-weight:900;">② 巅峰对决上限百分比系数</div>
+        <div style="font-size:20px;font-weight:900;color:#ffd700;margin:4px 0;">${peakPct}% <span style="font-size:12px;color:#94a3b8;">(×${peakMult.toFixed(2)})</span></div>
+        <div style="font-size:11.5px;color:#94a3b8;line-height:1.5;">
+          当前巅峰：<b style="color:${pk.col};">${pk.title} (${peakPts}分)</b><br>
+          规则：初始 100%，巅峰分每上升 100 分上限 +5%
+        </div>
+      </div>
+
+      <div class="wd-stat-card">
+        <div style="font-size:12px;color:#2ecc71;font-weight:900;">③ 固定巅峰永久加成</div>
+        <div style="font-size:20px;font-weight:900;color:#2ecc71;margin:4px 0;">+${fixedPeakPctStr}%</div>
+        <div style="font-size:11.5px;color:#94a3b8;line-height:1.5;">
+          由当前巅峰积分直接提供的永久战力乘区加成（永不随周清衰减）
+        </div>
+      </div>
+    </div>
+
+    <div class="wd-stat-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+        <b style="color:#ffd700;font-size:14px;">📜 本周评分场次记录（每周自动清空最低 10% · 四舍五入）</b>
+        <span style="font-size:12px;color:#ff9f43;">下周一预计清理最低评分场次：<b>${pruneCount}</b> 场</span>
+      </div>
+
+      <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
+        ${sortedLogs.length ? sortedLogs.map((item, idx) => {
+          const tier = typeof RatingEngine !== "undefined" && RatingEngine.scoreToGrade
+            ? RatingEngine.scoreToGrade(item.score || 0)
+            : { grade: "A", col: "#2ecc71" };
+          const willPrune = pruneCount > 0 && idx >= (sortedLogs.length - pruneCount);
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 12px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid ${willPrune ? "#ff4757" : "#1e293b"};">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span style="color:#64748b;font-size:12px;">#${idx + 1}</span>
+                <b style="color:${tier.col};font-size:14px;">${Number(item.score || 0).toFixed(1)} 分 (${tier.grade})</b>
+                ${willPrune ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:rgba(255,71,87,0.2);color:#ff6b81;">⚠️ 最低10%待周清</span>` : ""}
+              </div>
+              <b style="color:#2ecc71;font-size:13px;">+${item.gain} 表现分</b>
+            </div>`;
+        }).join("") : `<div style="text-align:center;padding:18px;color:#64748b;font-size:13px;">该兵器本周尚无表现分记录，快去参与排位或巅峰对决积累吧！</div>`}
+      </div>
+    </div>`;
+};
+
+(function bindWeaponInfoCardsClick() {
+  function enhanceWeaponInfoCards() {
+    const infoScreen = document.getElementById("screen-weapons") || document.getElementById("screen-weapon-info");
+    if (!infoScreen || !infoScreen.classList.contains("active")) return;
+
+    infoScreen.querySelectorAll(".card-3d").forEach(card => {
+      if (card.dataset.detailWired) return;
+      const headSpan = card.querySelector(".card-head span");
+      const rawName = (headSpan?.textContent || "").trim().replace(/^【|】$/g, "").split("·")[0].trim();
+      if (!rawName) return;
+
+      card.dataset.detailWired = "1";
+      card.style.cursor = "pointer";
+      card.title = `点击查看【${rawName}】真实评分与表现分详情页`;
+
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("button") && !e.target.classList.contains("btn-wep-detail")) return;
+        WeaponDetailView.open(rawName);
+      });
+
+      const foot = card.querySelector(".card-foot") || card;
+      if (!foot.querySelector(".btn-wep-detail")) {
+        foot.insertAdjacentHTML("beforeend", `
+          <button class="tab-btn btn-wep-detail" style="margin-top:6px;border-color:#ffd700;color:#ffd700;"
+            onclick="event.stopPropagation();WeaponDetailView.open('${rawName}')">📊 真实评分详解 >></button>`);
+      }
+    });
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    const obs = new MutationObserver(() => enhanceWeaponInfoCards());
+    obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  });
+})();
+</script>
 
 </body>
 </html>
