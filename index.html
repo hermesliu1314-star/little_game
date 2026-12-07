@@ -19198,6 +19198,106 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底根除新建/切换账号出现 undefined：全字段双向别名镜像补全引擎
+   ========================================================================== */
+(function fixAllAccountFieldAliasesAndNewAlt() {
+  // 统一把所有可能被原版或补丁读取的字段名（单复数、简写全称）全部对齐补全
+  window.NormalizeFullAccountFields = function(obj, uid = "", slot = 0) {
+    const d = (obj && typeof obj === "object") ? obj : {};
+    const num = (v, fallback) => (typeof v === "number" && !Number.isNaN(v)) ? v : fallback;
+
+    const goldVal   = num(d.gold, num(d.coins, 500));
+    const diaVal    = num(d.diamonds, num(d.diamond, num(d.gem, 50)));
+    const starVal   = num(d.rankStars, num(d.stars, 0));
+    const rPtsVal   = num(d.rankPoints, num(d.rPoints, 0));
+    const peakVal   = num(d.peakPoints, num(d.peak, num(d.peakScore, 0)));
+    const pEnVal    = num(d.peakEnergy, 0);
+    const credVal   = num(d.creditScore, num(d.credit, 100));
+    const cExpVal   = num(d.creditExp, 0);
+
+    d.accountUid    = uid || d.accountUid || "HW-DEFAULT-MAIN";
+    d.accountSlot   = typeof d.accountSlot === "number" ? d.accountSlot : slot;
+    d.nickname      = (d.nickname && d.nickname !== "undefined") ? d.nickname : "诸神行者";
+    d.equippedTitle = d.equippedTitle || d.title || "初入演武场";
+    d.title         = d.equippedTitle;
+    d.unlockedTitles = Array.isArray(d.unlockedTitles) ? d.unlockedTitles : ["初入演武场"];
+
+    // 同步双份别名（单数/复数/简写），任何地方读取都绝不会 undefined
+    d.gold = goldVal;       d.coins = goldVal;
+    d.diamonds = diaVal;    d.diamond = diaVal;     d.gem = diaVal;
+    d.rankStars = starVal;  d.stars = starVal;
+    d.rankPoints = rPtsVal; d.rPoints = rPtsVal;
+    d.peakPoints = peakVal; d.peak = peakVal;       d.peakScore = peakVal;
+    d.peakEnergy = pEnVal;
+    d.creditScore = credVal; d.credit = credVal;
+    d.creditExp = cExpVal;
+
+    d.ownedSkins    = Array.isArray(d.ownedSkins) ? d.ownedSkins : [];
+    d.equippedSkins = (d.equippedSkins && typeof d.equippedSkins === "object") ? d.equippedSkins : {};
+    d.weaponProf    = (d.weaponProf && typeof d.weaponProf === "object") ? d.weaponProf : {};
+    d.weaponPerfLogs = (d.weaponPerfLogs && typeof d.weaponPerfLogs === "object") ? d.weaponPerfLogs : {};
+    d.friends       = Array.isArray(d.friends) ? d.friends : [];
+    d.matchHistory  = Array.isArray(d.matchHistory) ? d.matchHistory : [];
+    d.bag           = (d.bag && typeof d.bag === "object") ? d.bag : { rank_bonus_card: 0, rank_protect_card: 0 };
+    d.peakSeasonNum = d.peakSeasonNum || 1;
+    d.seasonQuestState = d.seasonQuestState || { season: d.peakSeasonNum, claimed: [] };
+    d.isBanned      = Boolean(d.isBanned);
+    d.banReason     = d.banReason || "";
+
+    return d;
+  };
+
+  // 1. 包装 AccountGate.loadRegistry：读取任何账号（含刚新建的小号）时自动补全全部别名字段
+  if (typeof AccountGate !== "undefined") {
+    const _aliasLoadReg = AccountGate.loadRegistry.bind(AccountGate);
+    AccountGate.loadRegistry = function() {
+      const reg = _aliasLoadReg();
+      Object.keys(reg).forEach((uid, idx) => {
+        reg[uid] = window.NormalizeFullAccountFields(reg[uid], uid, reg[uid]?.accountSlot ?? idx);
+      });
+      return reg;
+    };
+
+    // 包装 createAltAccount：新建小号后立刻执行全字段镜像补全并保存
+    const _aliasCreateAlt = AccountGate.createAltAccount.bind(AccountGate);
+    AccountGate.createAltAccount = function() {
+      _aliasCreateAlt();
+      const reg = this.loadRegistry();
+      this.saveRegistry(reg);
+      if (document.getElementById("account-login-gate")) {
+        this.openLoginScreen();
+      }
+    };
+  }
+
+  // 2. 包装 DeviceProfile.save：每次保存前自动对齐所有单复数字段，永不产生 undefined
+  if (typeof DeviceProfile !== "undefined" && typeof DeviceProfile.save === "function") {
+    const _aliasSave = DeviceProfile.save.bind(DeviceProfile);
+    DeviceProfile.save = function() {
+      if (this.data) {
+        window.NormalizeFullAccountFields(this.data, this.data.accountUid, this.data.accountSlot || 0);
+      }
+      _aliasSave();
+    };
+  }
+
+  // 3. 启动时立即清洗现有所有账号并刷新登录殿堂与顶部栏
+  if (typeof AccountGate !== "undefined") {
+    const reg = AccountGate.loadRegistry();
+    AccountGate.saveRegistry(reg);
+  }
+  if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+    window.NormalizeFullAccountFields(DeviceProfile.data, DeviceProfile.data.accountUid, DeviceProfile.data.accountSlot || 0);
+    DeviceProfile.save();
+  }
+  if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+  if (document.getElementById("account-login-gate") && typeof AccountGate !== "undefined") {
+    AccountGate.openLoginScreen();
+  }
+})();
+</script>
 
 </body>
 </html>
