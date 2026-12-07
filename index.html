@@ -17886,6 +17886,269 @@ window.GetSeasonThreeTitles = function(seasonNum) {
   }
 })();
 </script>
+<style>
+/* ==========================================================================
+   独立全息赛季悬浮解释框（零旧组件依赖 · 随当季主题自动变换光效与配色）
+   ========================================================================== */
+#ge-season-holo-tip {
+  position: fixed;
+  z-index: 120000;
+  width: min(390px, 92vw);
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--sh-bg, radial-gradient(circle at 20% 0%, rgba(24, 38, 72, 0.98), rgba(6, 10, 20, 0.99)));
+  border: 1.5px solid var(--sh-primary, #ffd700);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.92), 0 0 24px var(--sh-glow, rgba(255, 215, 0, 0.35));
+  backdrop-filter: blur(18px);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(8px) scale(0.97);
+  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  color: #f8fafc;
+}
+#ge-season-holo-tip.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.sh-divider {
+  height: 1px;
+  margin: 10px 0;
+  background: linear-gradient(90deg, transparent, var(--sh-primary, #ffd700), transparent);
+  opacity: 0.55;
+}
+.sh-sub-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin-top: 6px;
+  font-size: 12px;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   1. 32 赛季八大纪元专属主题视觉皮肤 & 96 个副称号诗意物语全典藏（完全独立）
+   ========================================================================== */
+const SeasonHoloCard = {
+  // 八大纪元专属主题调色板（每4个赛季一个纪元主题，每季独具韵味）
+  ERA_PALETTES: [
+    // 1. 第一赛年：初生纪 (S1~S4) - 光与尘埃·万物伊始
+    { primary: "#fef08a", secondary: "#38bdf8", glow: "rgba(254,240,138,0.42)", bg: "radial-gradient(circle at 15% 0%, rgba(30,48,80,0.98), rgba(6,11,22,0.99))", icon: "✨" },
+    // 2. 第二赛年：律动纪 (S5~S8) - 风与潮汐·自然韵律
+    { primary: "#34d399", secondary: "#60a5fa", glow: "rgba(52,211,153,0.42)", bg: "radial-gradient(circle at 15% 0%, rgba(12,56,48,0.98), rgba(5,14,18,0.99))", icon: "🍃" },
+    // 3. 第三赛年：秘境纪 (S9~S12) - 迷雾与灯塔·未知探索
+    { primary: "#2dd4bf", secondary: "#fbbf24", glow: "rgba(45,212,191,0.42)", bg: "radial-gradient(circle at 15% 0%, rgba(16,46,56,0.98), rgba(6,12,20,0.99))", icon: "🏮" },
+    // 4. 第四赛年：星穹纪 (S13~S16) - 星辰与轨道·宇宙浪漫
+    { primary: "#c084fc", secondary: "#f472b6", glow: "rgba(192,132,252,0.45)", bg: "radial-gradient(circle at 15% 0%, rgba(44,20,76,0.98), rgba(8,8,22,0.99))", icon: "🌌" },
+    // 5. 第五赛年：遗迹纪 (S17~S20) - 石碑与钟声·失落文明
+    { primary: "#f59e0b", secondary: "#a3e635", glow: "rgba(245,158,11,0.42)", bg: "radial-gradient(circle at 15% 0%, rgba(58,40,18,0.98), rgba(12,10,8,0.99))", icon: "🏛️" },
+    // 6. 第六赛年：幻梦纪 (S21~S24) - 镜像与潜意识·虚实之间
+    { primary: "#e879f9", secondary: "#00f2fe", glow: "rgba(232,121,249,0.45)", bg: "radial-gradient(circle at 15% 0%, rgba(56,22,68,0.98), rgba(10,8,24,0.99))", icon: "🔮" },
+    // 7. 第七赛年：余烬纪 (S25~S28) - 火焰与重塑·淬炼之美
+    { primary: "#ff4757", secondary: "#ffd700", glow: "rgba(255,71,87,0.45)", bg: "radial-gradient(circle at 15% 0%, rgba(68,18,24,0.98), rgba(14,6,10,0.99))", icon: "🔥" },
+    // 8. 第八赛年：永恒纪 (S29~S32) - 时间与轮回·终章与序曲
+    { primary: "#ffd700", secondary: "#00f2fe", glow: "rgba(255,215,0,0.52)", bg: "radial-gradient(circle at 15% 0%, rgba(48,38,16,0.98), rgba(6,8,18,0.99))", icon: "⏳" }
+  ],
+
+  // 32 赛季 × 3 副称号完整诗意物语字典
+  LORE_MAP: {
+    "微光初绽·逐光": "追寻光芒的先驱", "微光初绽·破晓": "撕裂混沌的锐气", "微光初绽·曦光": "代表最初且最纯净的荣耀",
+    "尘埃落定·凝星": "聚沙成塔的沉稳", "尘埃落定·定界": "重塑规则的掌控力", "尘埃落定·归尘": "大音希声的淡然巅峰",
+    "晨昏交界·司晨": "执掌昼夜交替的权柄", "晨昏交界·暮行": "游走于明暗边缘的从容", "晨昏交界·平衡": "处于光暗绝对中心的最高境界",
+    "静默之海·听潮": "于无声处听惊雷的敏锐", "静默之海·潜渊": "深不可测的底蕴", "静默之海·沧溟": "如深海般广阔无垠的统治力",
+    "季风过境·乘风": "顺势而为的灵动", "季风过境·掠影": "疾风般不可捉摸的身法", "季风过境·无拘": "如风一般自由的绝对实力",
+    "潮汐低语·弄潮": "立于浪尖的勇气", "潮汐低语·逐浪": "连绵不绝的攻势", "潮汐低语·汐月": "如月亮般牵引潮汐的幕后主宰",
+    "落叶知秋·知微": "一叶落而知天下秋的洞察", "落叶知秋·染霜": "历经洗礼后的冷峻", "落叶知秋·秋水": "澄澈如水、毫无杂念的剑意心境",
+    "凛冬将至·踏雪": "风雪无阻的坚毅", "凛冬将至·凝霜": "令对手冻结的压迫感", "凛冬将至·凛风": "如同极地寒风般的绝对零度",
+    "迷雾森林·寻踪": "拨开迷雾的直觉", "迷雾森林·林深": "幽深莫测的战术大师", "迷雾森林·迷津": "让对手迷失方向的掌控者",
+    "孤岛灯塔·守望": "风浪中屹立不倒的孤勇", "孤岛灯塔·引航": "黑暗中指明方向的领袖", "孤岛灯塔·灯火": "独属于巅峰者的孤高光芒",
+    "地下回响·探幽": "深入禁地的无畏", "地下回响·回声": "名号响彻地脉的威望", "地下回响·地脉": "如大地核心般不可撼动",
+    "云端之城·登云": "平步青云的晋升之路", "云端之城·凌霄": "俯瞰众生的高度", "云端之城·天阙": "立于世界尽头的终极殿堂",
+    "流星划夜·追星": "奔赴热爱的纯粹", "流星划夜·瞬光": "刹那芳华的极致爆发", "流星划夜·陨星": "如天火降临般的毁灭性优雅",
+    "双星交汇·并蒂": "默契无间的羁绊", "双星交汇·交辉": "光芒相互映照的华丽", "双星交汇·双子": "宿命般的绝代双骄",
+    "银河倾泻·揽星": "手可摘星辰的浪漫", "银河倾泻·星河": "浩瀚无垠的格局", "银河倾泻·天河": "如同银河落九天般的倾泻之势",
+    "日蚀之刻·掩日": "遮蔽烈日的恐怖实力", "日蚀之刻·日冕": "黑暗中依然耀眼的皇冠", "日蚀之刻·蚀光": "吞噬一切光芒的终极存在",
+    "断壁残垣·凭吊": "铭记历史的深沉", "断壁残垣·碑铭": "将名字刻入史册的荣耀", "断壁残垣·不朽": "任凭风吹雨打依然长存",
+    "沉睡巨像·瞻仰": "仰望传奇的敬畏", "沉睡巨像·磐石": "稳如泰山的绝对防御与心态", "沉睡巨像·巨灵": "唤醒古老力量的巨人",
+    "古老钟声·叩钟": "敲响新时代大门的先行者", "古老钟声·余音": "经久不息的传奇声望", "古老钟声·司律": "制定时间与节奏的掌管者",
+    "失落方舟·渡厄": "穿越风暴的幸存者", "失落方舟·远航": "驶向未知海域的开拓者", "失落方舟·方舟": "承载最后希望的诺亚",
+    "镜中倒影·观心": "看清自我的通透", "镜中倒影·镜花": "虚实相生的诡谲技巧", "镜中倒影·无相": "千变万化、无法被预测的最高境界",
+    "梦境边缘·入梦": "游刃有余的沉浸感", "梦境边缘·游离": "超脱胜负之外的松弛", "梦境边缘·织梦": "将对手拖入自己节奏的造物主",
+    "记忆碎片·拾遗": "收集过往荣光的旅人", "记忆碎片·溯源": "直击本质的敏锐", "记忆碎片·永恒": "被所有人铭记的巅峰时刻",
+    "迷宫深处·破局": "解开死局的智慧", "迷宫深处·执钥": "掌握唯一出口的胜者", "迷宫深处·心迷": "让对手深陷泥潭的绝对掌控",
+    "篝火微温·守夜": "长夜中的守护者", "篝火微温·星火": "足以燎原的潜力", "篝火微温·余温": "看似温和却蕴含力量的宗师",
+    "熔金岁月·淬火": "千锤百炼后的锋芒", "熔金岁月·真金": "历经大浪淘沙后的纯粹", "熔金岁月·铸冕": "用烈火为自己加冕的王者",
+    "灰烬之花·涅槃": "绝境重生的韧性", "灰烬之花·初绽": "废墟上最惊艳的盛开", "灰烬之花·烬美": "残酷与唯美并存的极致",
+    "琥珀时光·凝时": "让高光时刻静止的能力", "琥珀时光·封存": "将巅峰状态永久保留的传说", "琥珀时光·琥珀": "历经千千万万依然璀璨的珍宝",
+    "沙漏倒转·逆流": "反败为胜的奇迹", "沙漏倒转·司时": "玩弄时间于股掌的从容", "沙漏倒转·轮回": "看透胜负循环的豁达",
+    "溯流而上·行者": "永不止步的攀登者", "溯流而上·破浪": "无惧阻力的锐气", "溯流而上·归源": "返璞归真的大师风范",
+    "无尽之夏·盛夏": "如烈日般炽热耀眼的状态", "无尽之夏·长昼": "永不落幕的统治期", "无尽之夏·蝉鸣": "响彻整个夏天的绝响",
+    "新的序章·启程": "整装待发的少年感", "新的序章·执笔": "书写全新历史的创作者", "新的序章·初见": "历经32个赛季，依然保持最初的热爱与巅峰"
+  },
+
+  getThemeForSeason(seasonNum) {
+    const s = Math.max(1, Math.floor(Number(seasonNum || 1)));
+    const slot = ((s - 1) % 32) + 1;
+    const eraIdx = Math.floor((slot - 1) / 4); // 0 ~ 7
+    const palette = this.ERA_PALETTES[eraIdx] || this.ERA_PALETTES[0];
+    const chron = typeof window.GetSeasonChronicle === "function"
+      ? window.GetSeasonChronicle(s)
+      : { seasonNum: s, era: "第一赛年：初生纪", eraTheme: "光与尘埃·万物伊始", themeName: "微光初绽", desc: "混沌之中，第一束光的苏醒。", fullBanner: `S${s} · 微光初绽` };
+    return { ...chron, palette };
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 独立全息赛季悬浮窗渲染与智能定位交互（悬停顶部赛季徽标 / 任意赛季称号即时显现）
+   ========================================================================== */
+SeasonHoloCard.ensureBox = function() {
+  let el = document.getElementById("ge-season-holo-tip");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "ge-season-holo-tip";
+    document.body.appendChild(el);
+  }
+  return el;
+};
+
+SeasonHoloCard.show = function(anchorEl, seasonNum, focusTitle = "") {
+  const box = this.ensureBox();
+  const s = Math.max(1, Math.floor(Number(seasonNum || 1)));
+  const info = this.getThemeForSeason(s);
+  const p = info.palette;
+
+  box.style.setProperty("--sh-primary", p.primary);
+  box.style.setProperty("--sh-secondary", p.secondary);
+  box.style.setProperty("--sh-glow", p.glow);
+  box.style.setProperty("--sh-bg", p.bg);
+
+  const three = typeof window.GetSeasonThreeTitles === "function"
+    ? window.GetSeasonThreeTitles(s)
+    : [];
+  const unlocked = Array.isArray(DeviceProfile?.data?.unlockedTitles) ? DeviceProfile.data.unlockedTitles : [];
+  const sInfo = (typeof PeakSeasonSystem !== "undefined" && typeof PeakSeasonSystem.getSeasonInfo === "function")
+    ? PeakSeasonSystem.getSeasonInfo()
+    : { nextDateStr: "2027-01-01", daysLeft: 26 };
+
+  // 若鼠标悬停在具体的某一个副称号上，重点渲染该称号的深度物语与特效评级
+  const cleanFocus = String(focusTitle || "").replace(/^S\d+\s*[·•-]\s*/i, "").trim();
+  const focusLore = this.LORE_MAP[cleanFocus] || "";
+  const focusTier = typeof window.GetSeasonTitleTier === "function" ? window.GetSeasonTitleTier(focusTitle) : 0;
+  const vfxDescMap = {
+    1: "静态银白/淡金色尊贵流光字体（排位 50★ 专属）",
+    2: "冰蓝/暖金微弱呼吸光晕动态字体（巅峰 3000 分专属）",
+    3: "细微星尘粒子飘落 · 鎏金琉璃至高字体（巅峰 5000 分专属）"
+  };
+
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <span style="font-size:11px;padding:2px 8px;border-radius:999px;background:${p.primary}22;border:1px solid ${p.primary};color:${p.primary};font-weight:900;">
+        ${p.icon} ${info.era}
+      </span>
+      <span style="font-size:11px;color:#94a3b8;">每3月更迭 · 剩 <b style="color:${p.secondary};">${sInfo.daysLeft}</b> 天</span>
+    </div>
+
+    <div style="margin-top:8px;">
+      <div style="font-size:19px;font-weight:900;color:${p.primary};text-shadow:0 0 12px ${p.glow};">
+        ${info.fullBanner}
+      </div>
+      <div style="font-size:12px;color:${p.secondary};margin-top:2px;">纪元主题：${info.eraTheme}</div>
+      <div style="font-size:12.5px;color:#e2e8f0;margin-top:4px;font-style:italic;">“${info.desc}”</div>
+    </div>
+
+    ${focusLore ? `
+      <div class="sh-divider"></div>
+      <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid ${p.secondary};">
+        <div style="font-size:11px;color:#94a3b8;">当前检视赛季限定称号：</div>
+        <div style="font-size:15px;margin:3px 0;">${window.FormatSeasonTitleHTML(focusTitle)}</div>
+        <div style="font-size:12px;color:#cbd5e1;">物语：<b>${focusLore}</b></div>
+        <div style="font-size:11px;color:${p.primary};margin-top:3px;">✦ 特效规格：${vfxDescMap[focusTier] || "赛季典藏"}</div>
+      </div>
+    ` : ""}
+
+    <div class="sh-divider"></div>
+    <div style="font-size:11.5px;color:#94a3b8;font-weight:800;">本季三阶荣耀副称号图鉴（随达标自动解锁）：</div>
+    ${three.map(item => {
+      const hasIt = unlocked.includes(item.fullTitle);
+      const lore = this.LORE_MAP[item.rawSub] || "";
+      const tierCls = `st-tier-${item.tier}`;
+      return `
+        <div class="sh-sub-row">
+          <div>
+            <div><span class="${tierCls}">【${item.fullTitle}】</span></div>
+            <div style="font-size:11px;color:#94a3b8;margin-top:1px;">${lore} · <span style="color:${p.secondary};">${item.reqText}</span></div>
+          </div>
+          <span style="font-size:11px;font-weight:900;color:${hasIt ? "#2ecc71" : "#64748b"};">
+            ${hasIt ? "✔ 已拥有" : "🔒 未解锁"}
+          </span>
+        </div>`;
+    }).join("")}
+  `;
+
+  // 智能视口防溢出定位
+  box.classList.add("visible");
+  const rect = anchorEl ? anchorEl.getBoundingClientRect() : { left: window.innerWidth / 2 - 180, bottom: 60, top: 60 };
+  const bw = box.offsetWidth || 380;
+  const bh = box.offsetHeight || 280;
+
+  let left = rect.left;
+  if (left + bw > window.innerWidth - 12) left = window.innerWidth - bw - 12;
+  if (left < 12) left = 12;
+
+  let top = rect.bottom + 10;
+  if (top + bh > window.innerHeight - 12) {
+    top = Math.max(12, rect.top - bh - 10);
+  }
+
+  box.style.left = left + "px";
+  box.style.top = top + "px";
+};
+
+SeasonHoloCard.hide = function() {
+  const box = document.getElementById("ge-season-holo-tip");
+  if (box) box.classList.remove("visible");
+};
+
+// 绑定全局鼠标悬停（PC）与轻触检视（平板）：对顶部赛季徽标与所有赛季称号自动生效
+(function wireIndependentSeasonHoloEvents() {
+  document.addEventListener("mouseover", (e) => {
+    // 1. 顶部【🔥 S1 · 微光初绽】常驻徽标
+    const pill = e.target.closest("#nav-season-pill, #pk-season-banner");
+    if (pill) {
+      const curS = DeviceProfile?.data?.peakSeasonNum || 1;
+      SeasonHoloCard.show(pill, curS, "");
+      return;
+    }
+
+    // 2. 任意带有 st-tier-1 / st-tier-2 / st-tier-3 的赛季限定称号元素
+    const titleEl = e.target.closest(".st-tier-1, .st-tier-2, .st-tier-3");
+    if (titleEl) {
+      const rawTxt = (titleEl.textContent || "").replace(/[✨【】]/g, "").trim();
+      const m = rawTxt.match(/^S(\d+)[·•-]/i);
+      const sNum = m ? Number(m[1]) : (DeviceProfile?.data?.peakSeasonNum || 1);
+      SeasonHoloCard.show(titleEl, sNum, rawTxt);
+    }
+  });
+
+  document.addEventListener("mouseout", (e) => {
+    const leaving = e.target.closest("#nav-season-pill, #pk-season-banner, .st-tier-1, .st-tier-2, .st-tier-3");
+    if (leaving) {
+      SeasonHoloCard.hide();
+    }
+  });
+
+  // 防止浏览器自带原生 title 灰色小黑框干扰我们的全息悬浮解释框
+  setInterval(() => {
+    const pill = document.getElementById("nav-season-pill");
+    if (pill && pill.hasAttribute("title")) pill.removeAttribute("title");
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
