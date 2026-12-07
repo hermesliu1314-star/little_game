@@ -19968,6 +19968,84 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底根治【🏆 成就与称号】点击无反应：补全所有原版成就数组字段 + 强制响应交互
+   ========================================================================== */
+(function deepRepairAchievementsAndTitles() {
+  // 1. 确保 DeviceProfile.data 中所有原版成就与称号系统依赖的数组/字段 100% 存在且合法
+  function ensureAllAchAndTitleFields(d) {
+    if (!d || typeof d !== "object") return;
+    if (!Array.isArray(d.claimedAch)) d.claimedAch = [];
+    if (!Array.isArray(d.achClaimed)) d.achClaimed = d.claimedAch;
+    if (!Array.isArray(d.unlockedAch)) d.unlockedAch = [];
+    if (!Array.isArray(d.unlockedTitles)) d.unlockedTitles = ["初入演武场"];
+    if (!Array.isArray(d.titles)) d.titles = d.unlockedTitles;
+    if (!d.equippedTitle || d.equippedTitle === "undefined") {
+      d.equippedTitle = d.title && d.title !== "undefined" ? d.title : "初入演武场";
+    }
+    if (!d.title || d.title === "undefined") {
+      d.title = d.equippedTitle;
+    }
+    if (typeof d.achPoints !== "number" || Number.isNaN(d.achPoints)) {
+      d.achPoints = typeof d.points === "number" ? d.points : 0;
+    }
+    if (typeof d.points !== "number" || Number.isNaN(d.points)) {
+      d.points = d.achPoints;
+    }
+  }
+
+  // 接入标准化函数与保存钩子，保证数组永远不丢失
+  if (typeof window.NormalizeFullAccountFields === "function") {
+    const _prevNormDeep = window.NormalizeFullAccountFields;
+    window.NormalizeFullAccountFields = function(obj, uid, slot) {
+      ensureAllAchAndTitleFields(obj);
+      const res = _prevNormDeep(obj, uid, slot);
+      ensureAllAchAndTitleFields(res);
+      return res;
+    };
+  }
+
+  if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+    ensureAllAchAndTitleFields(DeviceProfile.data);
+    DeviceProfile.save();
+  }
+
+  // 2. 捕获并修复成就与称号界面内的点击异常（兼容原版及新加的赛季称号按钮）
+  document.addEventListener("click", function(e) {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const isAchOrTitle = activeScreen.id.includes("ach") || activeScreen.id.includes("title") ||
+      ((activeScreen.textContent || "").includes("成就") && (activeScreen.textContent || "").includes("称号"));
+    if (!isAchOrTitle) return;
+
+    const btn = e.target.closest("button");
+    if (!btn || btn.closest("#global-navbar") || btn.closest("#ge-season-title-shelf")) return;
+
+    // 每次点击前先确保底层数组完整，防止原版代码报 TypeError
+    if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+      ensureAllAchAndTitleFields(DeviceProfile.data);
+    }
+
+    // 兜底处理：如果原版“佩戴”按钮因为别名不同没更新界面，手动同步佩戴状态并刷新顶部栏
+    const btnTxt = (btn.textContent || "").trim();
+    if (btnTxt === "佩戴" || btnTxt === "装备称号" || btnTxt.includes("佩戴")) {
+      const card = btn.closest(".card-3d");
+      if (card) {
+        const titleCandidate = card.querySelector("b, strong, h3, h4, .card-head span")?.textContent?.trim().replace(/^【|】$/g, "");
+        if (titleCandidate && DeviceProfile?.data) {
+          setTimeout(() => {
+            DeviceProfile.data.title = titleCandidate;
+            DeviceProfile.data.equippedTitle = titleCandidate;
+            DeviceProfile.save();
+            if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+          }, 30);
+        }
+      }
+    }
+  }, true);
+})();
+</script>
 
 </body>
 </html>
