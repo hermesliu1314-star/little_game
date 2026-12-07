@@ -16095,6 +16095,65 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("DOMContentLoaded", () => setTimeout(purgeSkinDetailButtons, 150));
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底移除这4个存档操作按钮 + 每次刷新/启动无条件先进入账号登录殿堂
+   ========================================================================== */
+(function enforceLoginGateAndRemoveFourSaveBtns() {
+  const TARGET_TEXTS = [
+    "切换同设备备用存档槽",
+    "清空当前设备账号存档",
+    "导出存档迁移码",
+    "导入存档迁移码"
+  ];
+
+  // 1. 精准扫描并彻底销毁截图中的这 4 个按钮
+  function destroyFourSaveButtons() {
+    document.querySelectorAll("button").forEach(btn => {
+      const txt = (btn.textContent || "").trim();
+      if (TARGET_TEXTS.some(k => txt.includes(k))) {
+        const row = btn.parentElement;
+        btn.remove();
+        // 若外层容器已无其他按钮，顺手清理空容器
+        if (row && row.querySelectorAll("button").length === 0 && (row.textContent || "").trim() === "") {
+          row.remove();
+        }
+      }
+    });
+  }
+
+  // 2. 每次打开或刷新网页时，强制第一时间弹出【诸神行者 · 永久账号登录殿堂】
+  function forceBootIntoAccountLogin() {
+    destroyFourSaveButtons();
+
+    // 若当前没有处于“战斗中恶性刷新强拉回”状态，无条件展示账号登录界面
+    let hasValidBattleSnap = false;
+    try {
+      const raw = localStorage.getItem("GE_V10_HF_MATCH_SNAP");
+      if (raw) {
+        const snap = JSON.parse(raw);
+        if (snap && snap.token && (Date.now() - snap.ts <= 10 * 60 * 1000)) {
+          hasValidBattleSnap = true;
+        }
+      }
+    } catch (e) {}
+
+    if (!hasValidBattleSnap && typeof AccountGate !== "undefined" && typeof AccountGate.openLoginScreen === "function") {
+      AccountGate.openLoginScreen();
+    }
+  }
+
+  // 页面加载完成后立刻执行，并在切换标签/打开设置时持续清理这4个按钮
+  window.addEventListener("DOMContentLoaded", () => {
+    destroyFourSaveButtons();
+    setTimeout(forceBootIntoAccountLogin, 60);
+  });
+
+  document.addEventListener("click", () => {
+    setTimeout(destroyFourSaveButtons, 30);
+  });
+})();
+</script>
 
 </body>
 </html>
