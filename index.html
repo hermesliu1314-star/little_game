@@ -19473,6 +19473,129 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底修复：保留解封协议标记不被清洗 + 登录后最高层级强制弹出《公平对局协议》
+   ========================================================================== */
+(function fixFairPlayAgreementPopup() {
+  // 1. 保护 needFairPlaySign / unbanNote / unbanStarSet 不被全字段标准化脚本抹掉
+  if (typeof window.NormalizeFullAccountFields === "function") {
+    const _prevNormFP = window.NormalizeFullAccountFields;
+    window.NormalizeFullAccountFields = function(obj, uid, slot) {
+      const keepSign = Boolean(obj?.needFairPlaySign);
+      const keepNote = obj?.unbanNote || "";
+      const keepStar = obj?.unbanStarSet || 3;
+      const res = _prevNormFP(obj, uid, slot);
+      res.needFairPlaySign = keepSign;
+      res.unbanNote = keepNote;
+      res.unbanStarSet = keepStar;
+      return res;
+    };
+  }
+
+  // 2. 独立持久化待签署记录（防止刷新或跨函数调用丢失）
+  function setPendingFairPlay(uid, note, score, starLv) {
+    if (!uid) return;
+    try {
+      localStorage.setItem("GE_V10_FP_PENDING_" + uid, JSON.stringify({
+        needFairPlaySign: true,
+        unbanNote: note || "经造物主审核，准予解除封禁。请严格遵守公平竞技秩序。",
+        creditScore: score ?? 80,
+        unbanStarSet: starLv || 3
+      }));
+    } catch (e) {}
+  }
+
+  function getPendingFairPlay(uid) {
+    if (!uid) return null;
+    try {
+      const raw = localStorage.getItem("GE_V10_FP_PENDING_" + uid);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function clearPendingFairPlay(uid) {
+    if (!uid) return;
+    try { localStorage.removeItem("GE_V10_FP_PENDING_" + uid); } catch (e) {}
+  }
+
+  // 3. 拦截造物主确认解封：同步写入独立持久化标记
+  if (typeof CreatorUnbanArbiter !== "undefined") {
+    const _prevConfirmUB = CreatorUnbanArbiter.confirmUnban.bind(CreatorUnbanArbiter);
+    CreatorUnbanArbiter.confirmUnban = function(uid, isMain) {
+      const reason = (document.getElementById("ub-reason-input")?.value || "").trim() || "准予解封，请遵守游戏公平对局规则。";
+      const newScore = Math.max(0, Math.min(100, Number(document.getElementById("ub-credit-score")?.value ?? 80)));
+      const starLv = Math.max(1, Math.min(7, Number(document.getElementById("ub-credit-star")?.value ?? 3)));
+      setPendingFairPlay(uid, reason, newScore, starLv);
+      _prevConfirmUB(uid, isMain);
+    };
+  }
+
+  // 4. 拦截远端设备（iPad）收到 UNBAN 指令：同步写入独立持久化标记并立刻弹窗
+  if (typeof CrossDeviceAccountSync !== "undefined") {
+    const _prevCmdFP = CrossDeviceAccountSync.handleRemoteCommand.bind(CrossDeviceAccountSync);
+    CrossDeviceAccountSync.handleRemoteCommand = function(msg) {
+      if (msg.action === "UNBAN" && msg.uid) {
+        setPendingFairPlay(msg.uid, msg.reason, msg.creditScore, msg.starLv);
+      }
+      _prevCmdFP(msg);
+      if (msg.action === "UNBAN" && DeviceProfile?.data?.accountUid === msg.uid) {
+        setTimeout(() => FairPlayAgreementModal?.checkAndPrompt(), 120);
+      }
+    };
+  }
+
+  // 5. 加固协议弹窗检查与签署清除逻辑，提升至最高层级 z-index: 200000
+  if (typeof FairPlayAgreementModal !== "undefined") {
+    const _prevCheck = FairPlayAgreementModal.checkAndPrompt.bind(FairPlayAgreementModal);
+    FairPlayAgreementModal.checkAndPrompt = function() {
+      const d = typeof DeviceProfile !== "undefined" ? DeviceProfile.data : null;
+      if (!d) return;
+      const uid = d.accountUid || localStorage.getItem("GE_V10_CURRENT_UID") || "";
+      const pending = getPendingFairPlay(uid);
+
+      if (pending && pending.needFairPlaySign) {
+        d.needFairPlaySign = true;
+        d.unbanNote = pending.unbanNote;
+        d.unbanStarSet = pending.unbanStarSet;
+        if (typeof pending.creditScore === "number") d.creditScore = pending.creditScore;
+      }
+
+      if (!d.needFairPlaySign) return;
+
+      _prevCheck();
+      const gate = document.getElementById("ge-fairplay-agreement-gate");
+      if (gate) {
+        gate.style.zIndex = "200000";
+        gate.style.display = "flex";
+      }
+    };
+
+    const _prevAccept = FairPlayAgreementModal.acceptAndEnter.bind(FairPlayAgreementModal);
+    FairPlayAgreementModal.acceptAndEnter = function() {
+      const chk = document.getElementById("chk-agree-fairplay");
+      if (chk && chk.checked) {
+        const uid = DeviceProfile?.data?.accountUid || localStorage.getItem("GE_V10_CURRENT_UID") || "";
+        clearPendingFairPlay(uid);
+      }
+      _prevAccept();
+    };
+  }
+
+  // 6. 每次登录进入账号后，延迟 150ms 确保在登录遮罩关闭后立刻弹出《公平对局协议》
+  if (typeof AccountGate !== "undefined") {
+    const _fpLogin = AccountGate.loginAccount.bind(AccountGate);
+    AccountGate.loginAccount = function(uid) {
+      _fpLogin(uid);
+      setTimeout(() => {
+        if (typeof FairPlayAgreementModal !== "undefined") {
+          FairPlayAgreementModal.checkAndPrompt();
+        }
+      }, 150);
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
