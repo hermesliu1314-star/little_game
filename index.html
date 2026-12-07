@@ -16030,6 +16030,71 @@ window.addEventListener("DOMContentLoaded", () => {
   setTimeout(() => PeakSeasonSystem.checkAndApplyReset(false), 300);
 });
 </script>
+<script>
+/* ==========================================================================
+   净化修复：移除详情页多余副标题 + 彻底清除皮肤卡片上的真实评分详解按钮
+   ========================================================================== */
+(function cleanDetailSubtitleAndRemoveSkinButtons() {
+  // 1. 包装 OpenSafeWeaponDetail：进入详情页时自动删除“神兵谱 · 王者荣耀式荣耀战力档案”这行字
+  if (typeof window.OpenSafeWeaponDetail === "function") {
+    const _prevOpenDetail = window.OpenSafeWeaponDetail;
+    window.OpenSafeWeaponDetail = function(weaponName) {
+      // 如果传入的是皮肤前缀名（如“[传说]·xxx”），自动还原为主武器或忽略
+      const cleanName = String(weaponName || "刀").replace(/^\[[^\]]+\]\s*[·•-]?\s*/, "").trim();
+      _prevOpenDetail(cleanName);
+
+      const screen = document.getElementById("screen-weapon-detail");
+      if (screen) {
+        screen.querySelectorAll("div, span").forEach(el => {
+          if (el.children.length === 0 && (el.textContent || "").includes("神兵谱")) {
+            el.remove();
+          }
+        });
+      }
+    };
+  }
+
+  // 2. 彻底清除皮肤工坊、典藏页面以及弹窗内所有皮肤卡片上的“真实评分详解”按钮
+  function purgeSkinDetailButtons() {
+    document.querySelectorAll("button").forEach(btn => {
+      if (!(btn.textContent || "").includes("真实评分详解")) return;
+
+      // 若按钮位于弹窗内（如涂装殿堂弹窗）、或位于皮肤工坊/典藏页内，直接移除
+      const inModal = Boolean(btn.closest("#modal-universal"));
+      const activeScreen = document.querySelector(".screen.active");
+      const isWeaponInfoScreen = activeScreen && (
+        activeScreen.id.includes("weapon") ||
+        (activeScreen.textContent || "").includes("武器信息与战力精通殿堂")
+      );
+
+      if (inModal || !isWeaponInfoScreen) {
+        btn.remove();
+      }
+    });
+  }
+
+  // 3. 拦截皮肤卡片点击：阻止皮肤工坊里的皮肤卡片误触发详情页打开
+  document.addEventListener("click", function(e) {
+    const detailBtn = e.target.closest(".btn-real-perf-detail, .btn-modal-perf-detail, .btn-wep-detail");
+    if (!detailBtn) return;
+
+    const activeScreen = document.querySelector(".screen.active");
+    const isWeaponInfoScreen = activeScreen && (
+      activeScreen.id.includes("weapon") ||
+      (activeScreen.textContent || "").includes("武器信息与战力精通殿堂")
+    );
+    if (detailBtn.closest("#modal-universal") || !isWeaponInfoScreen) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      detailBtn.remove();
+    }
+  }, true);
+
+  document.addEventListener("click", () => setTimeout(purgeSkinDetailButtons, 40));
+  window.addEventListener("DOMContentLoaded", () => setTimeout(purgeSkinDetailButtons, 150));
+})();
+</script>
 
 </body>
 </html>
