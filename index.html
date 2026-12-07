@@ -17727,6 +17727,165 @@ window.GetSeasonThreeTitles = function(seasonNum) {
   ];
 };
 </script>
+<style>
+/* 第1档副称号（50星）：静态银白/淡金色尊贵字体 */
+.st-tier-1 {
+  background: linear-gradient(90deg, #f8fafc, #fef08a, #e2e8f0);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-weight: 900;
+}
+
+/* 第2档副称号（巅峰3000分）：带微弱呼吸光晕的字体 */
+@keyframes stBreathGlow {
+  0%, 100% { text-shadow: 0 0 6px rgba(186, 230, 253, 0.55), 0 0 12px rgba(56, 189, 248, 0.35); filter: brightness(1); }
+  50%      { text-shadow: 0 0 12px rgba(254, 240, 138, 0.9), 0 0 22px rgba(0, 242, 254, 0.7); filter: brightness(1.18); }
+}
+.st-tier-2 {
+  color: #e0f2fe !important;
+  font-weight: 900;
+  animation: stBreathGlow 2.8s ease-in-out infinite;
+}
+
+/* 第3档副称号（巅峰5000分）：鎏金/琉璃渐变字体 + 细微星尘粒子飘落特效 */
+@keyframes stParticleFall {
+  0%   { background-position: 0% 0%, 0% 0%; }
+  100% { background-position: 0% 24px, 100% 0%; }
+}
+.st-tier-3 {
+  position: relative;
+  display: inline-block;
+  background-image:
+    radial-gradient(circle, rgba(255,255,255,0.95) 1px, transparent 1.5px),
+    linear-gradient(90deg, #ffd700, #fffbeb, #7dd3fc, #ffd700);
+  background-size: 18px 24px, 200% 100%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: 0 0 10px rgba(255, 215, 0, 0.45);
+  font-weight: 900;
+  animation: stParticleFall 2.4s linear infinite;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   2. 绑定 50星 / 3000分 / 5000分 三阶赛季任务 + 全游戏称号特效渲染引擎
+   ========================================================================== */
+(function bind96SeasonSubtitlesAndVFX() {
+  // 判定任意称号所属特效等级 (1 | 2 | 3)
+  window.GetSeasonTitleTier = function(titleStr) {
+    const str = String(titleStr || "").trim();
+    const clean = str.replace(/^S\d+\s*[·•-]\s*/i, "");
+    for (const sKey of Object.keys(SEASON_SUBTITLES_96)) {
+      const arr = SEASON_SUBTITLES_96[sKey];
+      if (arr[0] === clean) return 1;
+      if (arr[1] === clean) return 2;
+      if (arr[2] === clean) return 3;
+    }
+    return 0;
+  };
+
+  // 输出带专属特效的称号 HTML 片段
+  window.FormatSeasonTitleHTML = function(titleStr) {
+    const tier = window.GetSeasonTitleTier(titleStr);
+    if (tier === 1) return `<span class="st-tier-1">【${titleStr}】</span>`;
+    if (tier === 2) return `<span class="st-tier-2">【${titleStr}】</span>`;
+    if (tier === 3) return `<span class="st-tier-3">✨【${titleStr}】</span>`;
+    return `<span>【${titleStr}】</span>`;
+  };
+
+  // 将赛季段位任务调整为精确的【50星 / 3000分 / 5000分】三阶里程碑，并动态匹配当季 3 个副称号
+  function syncThreeMilestoneQuests() {
+    if (typeof SeasonQuestSystem === "undefined") return;
+    const curS = SeasonQuestSystem.getCurSeason();
+    const three = window.GetSeasonThreeTitles(curS);
+
+    // 移除旧版替换占位的巅峰/曜阳称号任务，精准植入 50星 / 3000分 / 5000分 三阶任务
+    const filtered = SeasonQuestSystem.QUESTS.filter(q =>
+      !["sq_rank_50_sub1", "sq_peak_3000_sub2", "sq_peak_5000_sub3", "sq_peak_3500"].includes(q.id)
+    );
+
+    // 清除原有 sq_rank_yy 与 sq_peak_6000 上的重复称号
+    filtered.forEach(q => {
+      if (q.id === "sq_rank_yy" || q.id === "sq_peak_6000") delete q.reward.title;
+    });
+
+    filtered.push(
+      {
+        id: "sq_rank_50_sub1",
+        type: "RANK",
+        target: 50,
+        title: `星辉初耀 · 排位达到 50 星`,
+        desc: `本赛季排位累计达到 50★（解锁银金尊贵称号）`,
+        reward: { gold: 6000, diamonds: 600, bonusCard: 2, title: three[0].fullTitle }
+      },
+      {
+        id: "sq_peak_3000_sub2",
+        type: "PEAK",
+        target: 3000,
+        title: `破晓凌云 · 巅峰达到 3000 分`,
+        desc: `本赛季巅峰对决积分达到 3000 分（解锁呼吸光晕称号）`,
+        reward: { gold: 15000, diamonds: 1500, protectCard: 3, title: three[1].fullTitle }
+      },
+      {
+        id: "sq_peak_5000_sub3",
+        type: "PEAK",
+        target: 5000,
+        title: `曦光永耀 · 巅峰达到 5000 分`,
+        desc: `本赛季巅峰对决积分达到 5000 分（解锁星尘粒子鎏金琉璃称号）`,
+        reward: { gold: 35000, diamonds: 3500, bonusCard: 5, title: three[2].fullTitle }
+      }
+    );
+
+    SeasonQuestSystem.QUESTS = filtered;
+  }
+
+  syncThreeMilestoneQuests();
+
+  // 渲染赛季任务卡片时为称号加上对应的特效预览
+  if (typeof SeasonQuestSystem !== "undefined") {
+    const _vfxSyncBadge = SeasonQuestSystem.syncTopBadge.bind(SeasonQuestSystem);
+    SeasonQuestSystem.syncTopBadge = function() {
+      syncThreeMilestoneQuests();
+      _vfxSyncBadge();
+    };
+
+    const _vfxOpenQuests = SeasonQuestSystem.open.bind(SeasonQuestSystem);
+    SeasonQuestSystem.open = function() {
+      syncThreeMilestoneQuests();
+      _vfxOpenQuests();
+      const screen = document.getElementById("screen-season-quests");
+      if (!screen) return;
+
+      screen.querySelectorAll("div").forEach(el => {
+        if (el.children.length === 0 && (el.textContent || "").includes("称号【S")) {
+          el.innerHTML = el.innerHTML.replace(/称号【(S\d+·[^】]+)】/g, (_, tName) => {
+            return `称号 ${window.FormatSeasonTitleHTML(tName)}`;
+          });
+        }
+      });
+    };
+  }
+
+  // 在演武大厅与顶部栏佩戴赛季限定称号时同步展示对应特效
+  if (typeof Game !== "undefined" && typeof Game.syncTopBar === "function") {
+    const _vfxSyncTopBar = Game.syncTopBar.bind(Game);
+    Game.syncTopBar = function() {
+      _vfxSyncTopBar();
+      const eqTitle = DeviceProfile.data?.equippedTitle || "";
+      const tier = window.GetSeasonTitleTier(eqTitle);
+      if (tier > 0) {
+        document.querySelectorAll("#menu-profile-bar span, #global-navbar span").forEach(sp => {
+          if (sp.children.length === 0 && (sp.textContent || "").includes(eqTitle)) {
+            sp.classList.remove("st-tier-1", "st-tier-2", "st-tier-3");
+            sp.classList.add(`st-tier-${tier}`);
+          }
+        });
+      }
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
