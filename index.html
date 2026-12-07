@@ -16581,6 +16581,741 @@ window.addEventListener("DOMContentLoaded", () => {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   Creator 第二页：全账号总览、深度数据透视与封禁/随时解封中心
+   ========================================================================== */
+const CreatorAccountManager = {
+  activeTab: "debug", // "debug" | "accounts"
+  inspectingUid: "",
+
+  // 封禁指定账号（支持自定义原因，随时可在 Creator 后台一键解封）
+  banAccount(uid) {
+    if (typeof AccountGate === "undefined") return;
+    const mainUid = AccountGate.makeUID(0);
+    if (uid === mainUid) {
+      return alert("⛔ 本机造物主主账号受最高权限保护，不可封禁！");
+    }
+    const reg = AccountGate.loadRegistry();
+    const target = reg[uid];
+    if (!target) return;
+
+    const reason = prompt(`请输入对账号【${target.nickname}】（UID: ${uid}）的封禁原因：`, "违反诸神演武竞技秩序（Creator 管理员封禁）");
+    if (reason === null) return;
+
+    target.isBanned = true;
+    target.banReason = reason.trim() || "违反诸神演武竞技秩序";
+    target.bannedAt = Date.now();
+    AccountGate.saveRegistry(reg);
+
+    // 如果当前正登录着该被封禁账号，立即踢回登录殿堂
+    if (DeviceProfile.data?.accountUid === uid) {
+      DeviceProfile.data.isBanned = true;
+      DeviceProfile.data.banReason = target.banReason;
+      DeviceProfile.save();
+      const crOv = document.getElementById("ge-creator-overlay");
+      if (crOv) crOv.style.display = "none";
+      AccountGate.openLoginScreen();
+      return;
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🚫 已封禁账号【${target.nickname}】！`);
+    }
+    if (typeof CreatorConsole !== "undefined") CreatorConsole.open();
+  },
+
+  // 随时解封指定账号
+  unbanAccount(uid) {
+    if (typeof AccountGate === "undefined") return;
+    const reg = AccountGate.loadRegistry();
+    const target = reg[uid];
+    if (!target) return;
+
+    target.isBanned = false;
+    delete target.banReason;
+    delete target.bannedAt;
+    AccountGate.saveRegistry(reg);
+
+    if (DeviceProfile.data?.accountUid === uid) {
+      DeviceProfile.data.isBanned = false;
+      DeviceProfile.save();
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🔓 已随时解封账号【${target.nickname}】，现可正常登录！`);
+    }
+    if (typeof CreatorConsole !== "undefined") CreatorConsole.open();
+  },
+
+  // 渲染 Creator 第二页（账号监管列表 + 单账号深度数据透视卡片）
+  renderAccountsTab() {
+    const reg = typeof AccountGate !== "undefined" ? AccountGate.loadRegistry() : {};
+    const list = Object.values(reg).sort((a, b) => (a.accountSlot || 0) - (b.accountSlot || 0));
+    const mainUid = typeof AccountGate !== "undefined" ? AccountGate.makeUID(0) : "";
+
+    let inspectHtml = "";
+    if (this.inspectingUid && reg[this.inspectingUid]) {
+      const acc = reg[this.inspectingUid];
+      const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(acc.rankStars || 0).fullTitle : `${acc.rankStars || 0}★`;
+      const pk = typeof RankConfig !== "undefined" ? RankConfig.parsePeak(acc.peakPoints || 0).title : "寄世蜉蝣";
+      const skinCount = Array.isArray(acc.ownedSkins) ? acc.ownedSkins.length : 0;
+      const matchCount = Array.isArray(acc.matchHistory) ? acc.matchHistory.length : 0;
+      const perfLogs = acc.weaponPerfLogs || {};
+      const wepEntries = Object.keys(perfLogs).map(w => {
+        const sum = (perfLogs[w] || []).reduce((s, x) => s + (Number(x.gain) || 0), 0);
+        return `<span style="padding:2px 8px;border-radius:6px;background:rgba(0,242,254,0.12);border:1px solid #00f2fe;font-size:11.5px;color:#e0f2fe;">${w}: <b>${Math.round(sum)}</b></span>`;
+      });
+
+      inspectHtml = `
+        <div style="margin-bottom:12px;padding:14px;border-radius:12px;background:rgba(15,23,42,0.95);border:1.5px solid #00f2fe;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <b style="color:#00f2fe;font-size:15px;">🔍 账号深度数据透视：【${acc.nickname}】 (${acc.accountUid})</b>
+            <button class="tab-btn" onclick="CreatorAccountManager.inspectingUid='';CreatorConsole.open()">收起详情 ✕</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;font-size:12.5px;color:#cbd5e1;">
+            <div>🏆 排位段位：<b style="color:#00f2fe;">${rk} (${acc.rankPoints || 0}/100)</b></div>
+            <div>👑 巅峰境界：<b style="color:#ff85a2;">${pk} (${acc.peakPoints || 0}分 / 能量${acc.peakEnergy || 0})</b></div>
+            <div>🛡️ 信誉状态：<b style="color:#2ecc71;">${acc.creditScore ?? 100} 分</b> (经验 ${acc.creditExp ?? 0})</div>
+            <div>💰 资产储备：<b style="color:#ffd700;">${acc.gold || 0} 金</b> / <b style="color:#38bdf8;">${acc.diamonds || 0} 钻</b></div>
+            <div>🎨 拥有皮肤：<b style="color:#e879f9;">${skinCount} 款</b></div>
+            <div>📜 累计战绩：<b style="color:#ffffff;">${matchCount} 场</b></div>
+          </div>
+          <div style="margin-top:8px;font-size:12px;color:#94a3b8;">
+            ⚔️ 武器表现分档案：${wepEntries.length ? wepEntries.join(" ") : "暂无武器表现分记录"}
+          </div>
+        </div>`;
+    }
+
+    return `
+      ${inspectHtml}
+      <div style="max-height:56vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+        ${list.map(acc => {
+          const isMain = acc.accountUid === mainUid;
+          const banned = Boolean(acc.isBanned);
+          const rk = typeof RankConfig !== "undefined" ? RankConfig.parseRank(acc.rankStars || 0).fullTitle : "萤火 I · 0★";
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-radius:10px;background:rgba(15,23,42,0.9);border:1.5px solid ${banned ? "#ff4757" : "rgba(255,215,0,0.3)"};flex-wrap:wrap;gap:8px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:11px;padding:1px 6px;border-radius:4px;background:${isMain ? "rgba(255,215,0,0.2)" : "rgba(0,242,254,0.15)"};color:${isMain ? "#ffd700" : "#00f2fe"};">
+                    ${isMain ? "👑 造物主主号" : `⚔️ 小号 #${acc.accountSlot}`}
+                  </span>
+                  <b style="color:#ffffff;font-size:15px;">${acc.nickname}</b>
+                  <span style="font-size:11px;color:#64748b;font-family:monospace;">${acc.accountUid}</span>
+                  ${banned ? `<span style="font-size:11px;padding:1px 7px;border-radius:4px;background:#ff4757;color:#ffffff;font-weight:900;">🚫 封禁中</span>` : `<span style="font-size:11px;padding:1px 7px;border-radius:4px;background:rgba(46,204,113,0.2);color:#2ecc71;">✔ 正常</span>`}
+                </div>
+                <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                  段位：${rk} &nbsp;|&nbsp; 巅峰：${acc.peakPoints || 0}分 &nbsp;|&nbsp; 信誉：${acc.creditScore ?? 100}分 &nbsp;|&nbsp; 💰${acc.gold || 0} &nbsp;💎${acc.diamonds || 0}
+                  ${banned ? `<div style="color:#ff6b81;margin-top:2px;">封禁原因：${acc.banReason || "违规操作"}</div>` : ""}
+                </div>
+              </div>
+
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-cyan" style="padding:6px 12px;font-size:12px;" onclick="CreatorAccountManager.inspectingUid='${acc.accountUid}';CreatorConsole.open()">🔍 透视数据</button>
+                ${!isMain ? (
+                  banned
+                    ? `<button class="btn btn-gold" style="padding:6px 12px;font-size:12px;" onclick="CreatorAccountManager.unbanAccount('${acc.accountUid}')">🔓 随时解封</button>`
+                    : `<button class="btn" style="padding:6px 12px;font-size:12px;background:rgba(255,71,87,0.2);border:1px solid #ff4757;color:#ff6b81;" onclick="CreatorAccountManager.banAccount('${acc.accountUid}')">🚫 封禁账号</button>`
+                ) : ""}
+              </div>
+            </div>`;
+        }).join("")}
+      </div>`;
+  }
+};
+</script>
+<script>
+/* ==========================================================================
+   挂载 Creator 双页签切换（调试台 / 账号封禁中心）& 登录殿堂封禁拦截提示
+   ========================================================================== */
+(function wireCreatorAccountPageAndBanGate() {
+  // 1. 升级 CreatorConsole.open：支持【⚙️ 数值与道具调试】与【👥 账号监管与封禁中心】双页切换
+  if (typeof CreatorConsole !== "undefined") {
+    const _baseCreatorOpen = CreatorConsole.open.bind(CreatorConsole);
+    CreatorConsole.open = function() {
+      _baseCreatorOpen();
+      const overlay = document.getElementById("ge-creator-overlay");
+      if (!overlay) return;
+
+      const panel = overlay.firstElementChild;
+      if (!panel) return;
+
+      // 在顶部标题下方注入双页签导航条
+      const header = panel.firstElementChild;
+      if (header && !panel.querySelector("#creator-tab-bar")) {
+        const isDebug = CreatorAccountManager.activeTab === "debug";
+        const tabBar = document.createElement("div");
+        tabBar.id = "creator-tab-bar";
+        tabBar.style.cssText = "display:flex;gap:10px;margin:10px 0 12px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.12);";
+        tabBar.innerHTML = `
+          <button class="btn ${isDebug ? "btn-gold" : ""}" style="padding:6px 16px;font-size:13px;"
+            onclick="CreatorAccountManager.activeTab='debug';CreatorConsole.open()">⚙️ 数值与道具调试</button>
+          <button class="btn ${!isDebug ? "btn-cyan" : ""}" style="padding:6px 16px;font-size:13px;"
+            onclick="CreatorAccountManager.activeTab='accounts';CreatorConsole.open()">👥 全账号透视与封禁/解封中心</button>
+        `;
+        header.insertAdjacentElement("afterend", tabBar);
+
+        // 若当前选中的是第二页，替换主体内容为全账号监管列表
+        if (!isDebug) {
+          const gridBody = tabBar.nextElementSibling;
+          if (gridBody) {
+            gridBody.outerHTML = CreatorAccountManager.renderAccountsTab();
+          }
+        }
+      }
+    };
+  }
+
+  // 2. 拦截战前账号登录殿堂：被封禁账号显示红框“已封禁”标记，点击登录时弹出封禁提示
+  if (typeof AccountGate !== "undefined") {
+    const _origLoginAcc = AccountGate.loginAccount.bind(AccountGate);
+    AccountGate.loginAccount = function(uid) {
+      const reg = this.loadRegistry();
+      const target = reg[uid];
+      if (target && target.isBanned) {
+        alert(`🚫 该账号已被 Creator 管理员封禁，暂时无法登录！\n\n账号名称：${target.nickname}\n账号 UID：${uid}\n封禁原因：${target.banReason || "违反诸神演武竞技秩序"}\n\n（如需解除，请使用造物主 PC 登录 Creator 后台随时解封）`);
+        return;
+      }
+      _origLoginAcc(uid);
+    };
+
+    const _origOpenGate = AccountGate.openLoginScreen.bind(AccountGate);
+    AccountGate.openLoginScreen = function() {
+      _origOpenGate();
+      const gate = document.getElementById("account-login-gate");
+      if (!gate) return;
+      const reg = this.loadRegistry();
+
+      gate.querySelectorAll(".acc-card").forEach(card => {
+        const btn = card.querySelector("button[onclick*='loginAccount']");
+        const m = (btn?.getAttribute("onclick") || "").match(/loginAccount\('([^']+)'\)/);
+        const uid = m ? m[1] : "";
+        const acc = reg[uid];
+        if (acc && acc.isBanned) {
+          card.style.borderColor = "#ff4757";
+          card.style.background = "rgba(45, 10, 18, 0.92)";
+          if (btn) {
+            btn.textContent = "🚫 已封禁";
+            btn.style.background = "#ff4757";
+            btn.style.color = "#ffffff";
+          }
+          if (!card.querySelector(".ban-note")) {
+            card.firstElementChild?.insertAdjacentHTML("beforeend", `
+              <div class="ban-note" style="font-size:11.5px;color:#ff6b81;margin-top:4px;font-weight:800;">
+                🚫 账号封禁中（原因：${acc.banReason || "违规操作"}）
+              </div>`);
+          }
+        }
+      });
+    };
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   战绩系统核心引擎：自动归档每局对决明细 + 5维条件过滤 + 胜率与平均数字评分统计
+   ========================================================================== */
+const MatchHistorySystem = {
+  filterMode: "ALL", // "ALL" | "ALL_RANKED" | "SEASON_RANKED" | "ALL_PEAK" | "SEASON_PEAK"
+  page: 1,
+  perPage: 8,
+
+  getCurSeasonNum() {
+    if (typeof PeakSeasonSystem !== "undefined" && typeof PeakSeasonSystem.getSeasonInfo === "function") {
+      return DeviceProfile.data?.peakSeasonNum || PeakSeasonSystem.getSeasonInfo().seasonNum;
+    }
+    return DeviceProfile.data?.peakSeasonNum || 1;
+  },
+
+  ensureList() {
+    if (!DeviceProfile.data) return [];
+    if (!Array.isArray(DeviceProfile.data.matchHistory)) {
+      DeviceProfile.data.matchHistory = [];
+    }
+    return DeviceProfile.data.matchHistory;
+  },
+
+  // 记录单局战绩（自动绑定当前登录账号与当前赛季 S1/S2...）
+  recordMatch(entry) {
+    const list = this.ensureList();
+    const sNum = this.getCurSeasonNum();
+    list.unshift({
+      id: "MH_" + Date.now() + "_" + Math.random().toString(16).slice(2, 6),
+      ts: Date.now(),
+      season: sNum,
+      mode: entry.mode || "STANDARD", // "RANKED" | "PEAK" | "CASUAL" | "SOLO"
+      isOnline: Boolean(entry.isOnline),
+      won: Boolean(entry.won),
+      weapon: entry.weapon || "刀",
+      oppNick: entry.oppNick || "演武对手",
+      rnd: Math.max(1, Number(entry.rnd || 1)),
+      numScore: Number(Number(entry.numScore || 6.0).toFixed(1)),
+      grade: entry.grade || "B",
+      note: entry.note || ""
+    });
+    // 最多保留最近 300 场历史战绩
+    if (list.length > 300) list.length = 300;
+    DeviceProfile.save();
+  },
+
+  // 按右上角 5 维下拉框筛选对应的战绩列表
+  getFilteredList() {
+    const list = this.ensureList();
+    const curS = this.getCurSeasonNum();
+    switch (this.filterMode) {
+      case "ALL_RANKED":
+        return list.filter(m => m.mode === "RANKED");
+      case "SEASON_RANKED":
+        return list.filter(m => m.mode === "RANKED" && Number(m.season) === Number(curS));
+      case "ALL_PEAK":
+        return list.filter(m => m.mode === "PEAK");
+      case "SEASON_PEAK":
+        return list.filter(m => m.mode === "PEAK" && Number(m.season) === Number(curS));
+      case "ALL":
+      default:
+        return list;
+    }
+  },
+
+  // 计算当前筛选条件下的总场次、胜率与平均数字评分
+  calcStats(filteredList) {
+    const total = filteredList.length;
+    if (total === 0) {
+      return { total: 0, wins: 0, winRate: "0.0%", avgScore: "0.0" };
+    }
+    const wins = filteredList.filter(m => m.won).length;
+    const winRate = ((wins / total) * 100).toFixed(1) + "%";
+    const sumScore = filteredList.reduce((acc, m) => acc + (Number(m.numScore) || 0), 0);
+    const avgScore = (sumScore / total).toFixed(1);
+    return { total, wins, winRate, avgScore };
+  }
+};
+
+// 挂载到战后结算：每局结束自动写入战绩档案
+(function hookEndMatchToHistory() {
+  if (typeof Game === "undefined" || typeof Game.endMatch !== "function") return;
+  const _histEndMatch = Game.endMatch.bind(Game);
+  Game.endMatch = function(p1Won, lastMsg) {
+    const isDirectKillWin = Boolean(p1Won && this.p2?.hp <= 0 && this.lastUsedWeapon);
+    const evalRes = (typeof RatingEngine !== "undefined" && typeof RatingEngine.evaluate === "function")
+      ? RatingEngine.evaluate(p1Won, this.p1, this.p2, this.rnd, isDirectKillWin)
+      : { numScore: p1Won ? 9.5 : 5.0, grade: p1Won ? "S" : "B" };
+
+    const isOnline = Boolean(typeof OnlinePVP !== "undefined" && OnlinePVP.active);
+    let mType = isOnline ? (this.subMode || "CASUAL") : "SOLO";
+    if (mType === "CASUAL_SETTLED") mType = "RANKED";
+
+    const iSurrendered = Boolean(typeof MatchGuard !== "undefined" && MatchGuard.isSurrender && !p1Won);
+    const isForceQuit  = Boolean(typeof MatchGuard !== "undefined" && MatchGuard.isForceQuit);
+
+    MatchHistorySystem.recordMatch({
+      mode: mType,
+      isOnline,
+      won: Boolean(p1Won),
+      weapon: this.lastUsedWeapon || "刀",
+      oppNick: this.p2?.name || (isOnline ? "联机对手" : "诸神幻影"),
+      rnd: this.rnd || 1,
+      numScore: (iSurrendered || isForceQuit) ? 0.1 : evalRes.numScore,
+      grade: (iSurrendered || isForceQuit) ? "C" : evalRes.grade,
+      note: iSurrendered ? "我方投降" : (isForceQuit ? "强制退出" : "")
+    });
+
+    _histEndMatch(p1Won, lastMsg);
+  };
+})();
+</script>
+<style>
+#screen-match-history.ge-mh-open {
+  display: flex !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 99990 !important;
+  background: radial-gradient(circle at 50% 25%, rgba(16, 26, 52, 0.99), rgba(4, 7, 15, 0.99)) !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  padding: 20px 16px !important;
+  overflow-y: auto !important;
+  backdrop-filter: blur(18px) !important;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   战绩界面 UI 渲染与顶部导航栏【📜 战绩】按钮挂载
+   ========================================================================== */
+MatchHistorySystem.open = function() {
+  if (typeof MatchGuard !== "undefined" && MatchGuard.locked) {
+    return Game.toast("⛔ 对局进行中，无法查看战绩界面！");
+  }
+
+  let screen = document.getElementById("screen-match-history");
+  if (!screen) {
+    screen = document.createElement("section");
+    screen.id = "screen-match-history";
+    document.body.appendChild(screen);
+  }
+
+  const curS = this.getCurSeasonNum();
+  const filtered = this.getFilteredList();
+  const stats = this.calcStats(filtered);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / this.perPage));
+  if (this.page > totalPages) this.page = totalPages;
+  if (this.page < 1) this.page = 1;
+
+  const start = (this.page - 1) * this.perPage;
+  const pageItems = filtered.slice(start, start + this.perPage);
+
+  const modeBadgeMap = {
+    RANKED: { label: "🏆 竞技排位", col: "#00f2fe" },
+    PEAK:   { label: "👑 巅峰对决", col: "#ff85a2" },
+    CASUAL: { label: "⚔️ 联机切磋", col: "#a29bfe" },
+    SOLO:   { label: "🎯 单人演武", col: "#94a3b8" }
+  };
+
+  screen.innerHTML = `
+    <div style="width:min(920px, 96vw);display:flex;flex-direction:column;gap:14px;">
+      <!-- 顶部栏：左侧返回 + 标题 | 右上方 5维筛选器 + 胜率与平均评分统计看板 -->
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid rgba(255,215,0,0.35);padding-bottom:12px;flex-wrap:wrap;gap:12px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <button type="button" class="btn btn-cyan" onclick="MatchHistorySystem.close()" style="padding:8px 16px;font-weight:900;">◀ 返回演武大厅</button>
+          <div>
+            <h2 style="color:#ffd700;font-size:22px;margin:0;">📜 诸神演武 · 荣耀战绩殿堂</h2>
+            <div style="font-size:12px;color:#94a3b8;margin-top:2px;">当前行者：<b style="color:#ffffff;">${DeviceProfile.data?.nickname || "诸神行者"}</b> · <b>S${curS} 赛季</b></div>
+          </div>
+        </div>
+
+        <!-- 右上方核心统计与 5 维范围切换 -->
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:rgba(15,23,42,0.92);padding:10px 14px;border-radius:12px;border:1.5px solid #00f2fe;">
+          <select id="mh-filter-select" onchange="MatchHistorySystem.filterMode=this.value;MatchHistorySystem.page=1;MatchHistorySystem.open()"
+            style="padding:7px 10px;border-radius:8px;background:#090d16;color:#ffd700;border:1px solid #ffd700;font-weight:900;font-size:13px;cursor:pointer;">
+            <option value="ALL" ${this.filterMode === "ALL" ? "selected" : ""}>📊 全部对局</option>
+            <option value="ALL_RANKED" ${this.filterMode === "ALL_RANKED" ? "selected" : ""}>🏆 全部排位</option>
+            <option value="SEASON_RANKED" ${this.filterMode === "SEASON_RANKED" ? "selected" : ""}>🔥 本赛季排位 (S${curS})</option>
+            <option value="ALL_PEAK" ${this.filterMode === "ALL_PEAK" ? "selected" : ""}>👑 全部巅峰对决</option>
+            <option value="SEASON_PEAK" ${this.filterMode === "SEASON_PEAK" ? "selected" : ""}>⚡ 本赛季巅峰对决 (S${curS})</option>
+          </select>
+
+          <div style="display:flex;gap:14px;align-items:center;padding-left:6px;border-left:1px solid rgba(255,255,255,0.15);">
+            <div style="text-align:center;">
+              <div style="font-size:11px;color:#94a3b8;">总场次</div>
+              <b style="font-size:16px;color:#ffffff;">${stats.total} 场</b>
+            </div>
+            <div style="text-align:center;">
+              <div style="font-size:11px;color:#94a3b8;">综合胜率</div>
+              <b style="font-size:17px;color:#2ecc71;">${stats.winRate}</b>
+            </div>
+            <div style="text-align:center;">
+              <div style="font-size:11px;color:#94a3b8;">平均评分</div>
+              <b style="font-size:17px;color:#ffd700;">${stats.avgScore} <span style="font-size:11px;color:#94a3b8;">/ 18.0</span></b>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 战绩明细列表 -->
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${pageItems.length ? pageItems.map(m => {
+          const mb = modeBadgeMap[m.mode] || modeBadgeMap.SOLO;
+          const tier = (typeof RatingEngine !== "undefined" && RatingEngine.scoreToGrade)
+            ? RatingEngine.scoreToGrade(m.numScore || 0)
+            : { grade: m.grade || "B", col: "#38bdf8" };
+          const dStr = new Date(m.ts).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:11px 16px;border-radius:12px;background:rgba(12,18,34,0.92);border-left:4px solid ${m.won ? "#2ecc71" : "#ff4757"};border-top:1px solid rgba(255,255,255,0.08);border-right:1px solid rgba(255,255,255,0.08);border-bottom:1px solid rgba(255,255,255,0.08);flex-wrap:wrap;gap:10px;">
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <span style="font-size:15px;font-weight:900;color:${m.won ? "#2ecc71" : "#ff4757"};min-width:46px;">
+                  ${m.won ? "🏆 胜利" : "💀 战败"}
+                </span>
+                <span style="font-size:11.5px;padding:2px 8px;border-radius:6px;background:${mb.col}22;border:1px solid ${mb.col};color:${mb.col};font-weight:800;">
+                  ${mb.label} · S${m.season || 1}
+                </span>
+                <span style="font-size:13.5px;color:#ffffff;">主战兵器：<b style="color:#ffd700;">${m.weapon}</b></span>
+                <span style="font-size:12px;color:#94a3b8;">对手：${m.oppNick} · 共 ${m.rnd} 回合</span>
+                ${m.note ? `<span style="font-size:11px;color:#ff9f43;">(${m.note})</span>` : ""}
+              </div>
+
+              <div style="display:flex;align-items:center;gap:12px;">
+                <div style="text-align:right;">
+                  <b style="font-size:16px;color:${tier.col};">${Number(m.numScore || 0).toFixed(1)} 分</b>
+                  <span style="margin-left:6px;padding:1px 7px;border-radius:5px;background:${tier.col}22;border:1px solid ${tier.col};color:${tier.col};font-weight:900;font-size:12px;">
+                    ${tier.grade}
+                  </span>
+                </div>
+                <span style="font-size:11px;color:#64748b;">${dStr}</span>
+              </div>
+            </div>`;
+        }).join("") : `<div style="text-align:center;padding:36px;color:#64748b;font-size:14px;">当前筛选条件下暂无对局战绩记录，快去开启一场演武或排位吧！</div>`}
+      </div>
+
+      <!-- 底部分页控制器 -->
+      ${filtered.length > this.perPage ? `
+        <div style="display:flex;justify-content:center;align-items:center;gap:16px;padding:10px;border-top:1px solid rgba(255,215,0,0.2);">
+          <button type="button" class="btn" ${this.page <= 1 ? "disabled" : ""} onclick="MatchHistorySystem.page--;MatchHistorySystem.open()">◀ 上一页</button>
+          <span style="font-size:13.5px;font-weight:900;color:#ffd700;">第 ${this.page} / ${totalPages} 页</span>
+          <button type="button" class="btn btn-cyan" ${this.page >= totalPages ? "disabled" : ""} onclick="MatchHistorySystem.page++;MatchHistorySystem.open()">下一页 ▶</button>
+        </div>` : ""}
+    </div>`;
+
+  screen.classList.add("active", "ge-mh-open");
+};
+
+MatchHistorySystem.close = function() {
+  const screen = document.getElementById("screen-match-history");
+  if (screen) screen.classList.remove("active", "ge-mh-open");
+};
+
+// 在顶部导航栏挂载【📜 战绩】按钮
+window.addEventListener("DOMContentLoaded", () => {
+  const navTabs = document.querySelector("#global-navbar .nav-tabs");
+  if (navTabs && !document.getElementById("nav-btn-history")) {
+    const btn = document.createElement("button");
+    btn.id = "nav-btn-history";
+    btn.className = "nav-btn";
+    btn.style.cssText = "border-color:#ffd700;color:#ffd700;";
+    btn.textContent = "📜 战绩";
+    btn.onclick = () => MatchHistorySystem.open();
+    navTabs.appendChild(btn);
+  }
+});
+</script>
+<script>
+/* ==========================================================================
+   S1 赛季顶部徽标 & 赛季段位任务引擎（随排位星数/巅峰分自动达成 · 跨赛季自动重置）
+   ========================================================================== */
+const SeasonQuestSystem = {
+  // 10 阶阶梯式赛季段位与巅峰荣耀任务（覆盖从初入萤火到星寰/万古独尊全阶段）
+  QUESTS: [
+    { id: "sq_rank_cx",   type: "RANK", target: 6,    title: "初露锋芒 · 晋升【晨曦 I】",      desc: "本赛季排位累计达到 6★（晨曦 I）",       reward: { gold: 1000, diamonds: 100, bonusCard: 1 } },
+    { id: "sq_rank_sj",   type: "RANK", target: 15,   title: "碎金淬火 · 晋升【碎金 I】",      desc: "本赛季排位累计达到 15★（碎金 I）",      reward: { gold: 2000, diamonds: 200, protectCard: 1 } },
+    { id: "sq_rank_ll",   type: "RANK", target: 27,   title: "琉璃净心 · 晋升【琉璃 I】",      desc: "本赛季排位累计达到 27★（琉璃 I）",      reward: { gold: 3500, diamonds: 350, bonusCard: 2 } },
+    { id: "sq_rank_hy",   type: "RANK", target: 43,   title: "皓月当空 · 晋升【皓月 I】",      desc: "本赛季排位累计达到 43★（皓月 I）",      reward: { gold: 5000, diamonds: 500, protectCard: 2 } },
+    { id: "sq_rank_yh",   type: "RANK", target: 68,   title: "星河璀璨 · 晋升【银河 I】",      desc: "本赛季排位累计达到 68★（银河 I）",      reward: { gold: 8000, diamonds: 800, bonusCard: 3, title: "银河摆渡人" } },
+    { id: "sq_rank_yy",   type: "RANK", target: 93,   title: "烈日凌空 · 晋升【曜阳 0★】",     desc: "本赛季排位累计达到 93★（解锁巅峰对决）", reward: { gold: 12000, diamonds: 1200, protectCard: 3, title: "曜阳圣冕" } },
+    { id: "sq_rank_xh",   type: "RANK", target: 193,  title: "执掌星寰 · 晋升【星寰 100★】",   desc: "本赛季排位累计达到 193★（星寰百星）",   reward: { gold: 25000, diamonds: 2500, bonusCard: 5, title: "星寰主宰" } },
+    { id: "sq_peak_1500", type: "PEAK", target: 1500, title: "寒江独钓 · 巅峰达到 1500 分",    desc: "本赛季巅峰对决积分达到 1500 分",        reward: { gold: 6000, diamonds: 600, protectCard: 2 } },
+    { id: "sq_peak_3500", type: "PEAK", target: 3500, title: "剑气纵横 · 巅峰达到 3500 分",    desc: "本赛季巅峰对决积分达到 3500 分",        reward: { gold: 15000, diamonds: 1500, bonusCard: 4, title: "剑气纵横客" } },
+    { id: "sq_peak_6000", type: "PEAK", target: 6000, title: "万古独尊 · 巅峰登顶 6000 分",    desc: "本赛季巅峰对决积分达到 6000 分",        reward: { gold: 50000, diamonds: 5000, protectCard: 5, title: "万古独尊神皇" } }
+  ],
+
+  getCurSeason() {
+    if (typeof PeakSeasonSystem !== "undefined" && typeof PeakSeasonSystem.getSeasonInfo === "function") {
+      return DeviceProfile.data?.peakSeasonNum || PeakSeasonSystem.getSeasonInfo().seasonNum;
+    }
+    return DeviceProfile.data?.peakSeasonNum || 1;
+  },
+
+  ensureData() {
+    const d = DeviceProfile.data;
+    if (!d) return { claimed: [], season: 1 };
+    const curS = this.getCurSeason();
+    // 跨赛季自动清空已领取记录，让新赛季重新开放全部任务奖励！
+    if (!d.seasonQuestState || Number(d.seasonQuestState.season) !== Number(curS)) {
+      d.seasonQuestState = { season: curS, claimed: [] };
+      DeviceProfile.save();
+    }
+    if (!Array.isArray(d.seasonQuestState.claimed)) {
+      d.seasonQuestState.claimed = [];
+    }
+    return d.seasonQuestState;
+  },
+
+  getProgress(q) {
+    const d = DeviceProfile.data || {};
+    const curVal = q.type === "RANK" ? Number(d.rankStars || 0) : Number(d.peakPoints || 0);
+    const state = this.ensureData();
+    const isClaimed = state.claimed.includes(q.id);
+    const isDone = curVal >= q.target;
+    return { curVal, target: q.target, isDone, isClaimed };
+  },
+
+  // 统计当前可领取任务红点数量
+  getClaimableCount() {
+    return this.QUESTS.filter(q => {
+      const p = this.getProgress(q);
+      return p.isDone && !p.isClaimed;
+    }).length;
+  },
+
+  claim(questId) {
+    const q = this.QUESTS.find(item => item.id === questId);
+    if (!q) return;
+    const prog = this.getProgress(q);
+    if (!prog.isDone) return Game.toast("⛔ 尚未达成该赛季段位目标！");
+    if (prog.isClaimed) return Game.toast("✔ 该奖励本赛季已领取！");
+
+    const d = DeviceProfile.data;
+    const state = this.ensureData();
+    state.claimed.push(q.id);
+
+    if (q.reward.gold) d.gold = (d.gold || 0) + q.reward.gold;
+    if (q.reward.diamonds) d.diamonds = (d.diamonds || 0) + q.reward.diamonds;
+    if (!d.bag) d.bag = { rank_bonus_card: 0, rank_protect_card: 0 };
+    if (q.reward.bonusCard) d.bag.rank_bonus_card = (d.bag.rank_bonus_card || 0) + q.reward.bonusCard;
+    if (q.reward.protectCard) d.bag.rank_protect_card = (d.bag.rank_protect_card || 0) + q.reward.protectCard;
+    if (q.reward.title) {
+      if (!Array.isArray(d.unlockedTitles)) d.unlockedTitles = [];
+      if (!d.unlockedTitles.includes(q.reward.title)) {
+        d.unlockedTitles.push(q.reward.title);
+      }
+    }
+
+    DeviceProfile.save();
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    this.syncTopBadge();
+    try { AudioFX.play("win"); } catch (e) {}
+    Game.toast(`🎁 成功领取【${q.title}】赛季嘉奖！`);
+    if (typeof this.open === "function") this.open();
+  }
+};
+</script>
+<style>
+#screen-season-quests.ge-sq-open {
+  display: flex !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 99992 !important;
+  background: radial-gradient(circle at 50% 25%, rgba(22, 16, 48, 0.99), rgba(4, 7, 15, 0.99)) !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  padding: 20px 16px !important;
+  overflow-y: auto !important;
+  backdrop-filter: blur(18px) !important;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   顶部【S1 赛季】醒目徽章与【🏆 赛季任务】入口挂载 + 赛季段位任务全屏殿堂
+   ========================================================================== */
+SeasonQuestSystem.syncTopBadge = function() {
+  const nav = document.getElementById("global-navbar");
+  if (!nav) return;
+
+  const curS = this.getCurSeason();
+  const claimable = this.getClaimableCount();
+
+  // 1. 在顶部最显眼位置挂载【🔥 S1 赛季】常驻徽章（点击可直接打开赛季段位任务）
+  let sBadge = document.getElementById("nav-season-pill");
+  if (!sBadge) {
+    sBadge = document.createElement("button");
+    sBadge.id = "nav-season-pill";
+    sBadge.type = "button";
+    sBadge.style.cssText = "padding:5px 12px;border-radius:999px;background:linear-gradient(90deg,rgba(255,0,127,0.28),rgba(255,215,0,0.25));border:1.5px solid #ffd700;color:#ffd700;font-weight:900;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 0 12px rgba(255,215,0,0.35);";
+    sBadge.onclick = () => SeasonQuestSystem.open();
+    const brand = nav.firstElementChild;
+    if (brand && brand.nextSibling) {
+      nav.insertBefore(sBadge, brand.nextSibling);
+    } else {
+      nav.prepend(sBadge);
+    }
+  }
+  sBadge.innerHTML = `🔥 S${curS} 赛季`;
+
+  // 2. 在导航按钮区挂载【🏆 赛季任务】入口（带可领奖红点提示）
+  const navTabs = nav.querySelector(".nav-tabs") || nav;
+  let qBtn = document.getElementById("nav-btn-season-quests");
+  if (!qBtn) {
+    qBtn = document.createElement("button");
+    qBtn.id = "nav-btn-season-quests";
+    qBtn.type = "button";
+    qBtn.className = "nav-btn";
+    qBtn.style.cssText = "border-color:#ff85a2;color:#ff85a2;position:relative;";
+    qBtn.onclick = () => SeasonQuestSystem.open();
+    navTabs.appendChild(qBtn);
+  }
+  qBtn.innerHTML = `🏆 赛季任务${claimable > 0 ? ` <span style="padding:0 6px;border-radius:999px;background:#ff4757;color:#ffffff;font-size:11px;font-weight:900;">${claimable}</span>` : ""}`;
+};
+
+SeasonQuestSystem.open = function() {
+  if (typeof MatchGuard !== "undefined" && MatchGuard.locked) {
+    return Game.toast("⛔ 对局进行中，无法打开赛季任务！");
+  }
+
+  let screen = document.getElementById("screen-season-quests");
+  if (!screen) {
+    screen = document.createElement("section");
+    screen.id = "screen-season-quests";
+    document.body.appendChild(screen);
+  }
+
+  const curS = this.getCurSeason();
+  const sInfo = (typeof PeakSeasonSystem !== "undefined" && typeof PeakSeasonSystem.getSeasonInfo === "function")
+    ? PeakSeasonSystem.getSeasonInfo()
+    : { nextDateStr: "2027-01-01", daysLeft: 26 };
+
+  screen.innerHTML = `
+    <div style="width:min(900px, 96vw);display:flex;flex-direction:column;gap:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid rgba(255,215,0,0.38);padding-bottom:12px;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <button type="button" class="btn btn-cyan" onclick="SeasonQuestSystem.close()" style="padding:8px 16px;font-weight:900;">◀ 返回演武大厅</button>
+          <div>
+            <h2 style="color:#ffd700;font-size:22px;margin:0;">🏆 S${curS} 赛季 · 荣耀段位与巅峰征程任务</h2>
+            <div style="font-size:12px;color:#ff85a2;margin-top:3px;">
+              每 3 个月跨赛季自动重置（下次重置：<b>${sInfo.nextDateStr}</b> · 剩余 <b>${sInfo.daysLeft}</b> 天）
+            </div>
+          </div>
+        </div>
+        <div style="font-size:12.5px;color:#cbd5e1;background:rgba(15,23,42,0.9);padding:8px 14px;border-radius:10px;border:1px solid #ffd700;">
+          当前排位：<b style="color:#00f2fe;">${DeviceProfile.data?.rankStars || 0}★</b> &nbsp;|&nbsp; 当前巅峰：<b style="color:#ff85a2;">${DeviceProfile.data?.peakPoints || 0} 分</b>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(410px,1fr));gap:12px;">
+        ${this.QUESTS.map(q => {
+          const prog = this.getProgress(q);
+          const pct = Math.min(100, Math.round((prog.curVal / Math.max(1, prog.target)) * 100));
+          const rParts = [];
+          if (q.reward.gold) rParts.push(`💰 ${q.reward.gold}`);
+          if (q.reward.diamonds) rParts.push(`💎 ${q.reward.diamonds}`);
+          if (q.reward.bonusCard) rParts.push(`🎫 排位加分卡×${q.reward.bonusCard}`);
+          if (q.reward.protectCard) rParts.push(`🛡️ 排位保护卡×${q.reward.protectCard}`);
+          if (q.reward.title) rParts.push(`👑 称号【${q.reward.title}】`);
+
+          const btnHtml = prog.isClaimed
+            ? `<button class="btn" disabled style="opacity:0.55;min-width:105px;">✔ 已领取</button>`
+            : (prog.isDone
+              ? `<button class="btn btn-gold" style="min-width:105px;box-shadow:0 0 14px rgba(255,215,0,0.6);" onclick="SeasonQuestSystem.claim('${q.id}')">🎁 立即领奖</button>`
+              : `<button class="btn" disabled style="opacity:0.5;min-width:105px;">未达成 (${prog.curVal}/${prog.target})</button>`);
+
+          return `
+            <div style="padding:14px 16px;border-radius:14px;background:rgba(12,18,34,0.94);border:1.5px solid ${prog.isClaimed ? "#334155" : (prog.isDone ? "#ffd700" : "rgba(0,242,254,0.3)")};display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+                <div>
+                  <span style="font-size:11px;padding:1px 7px;border-radius:5px;background:${q.type === "RANK" ? "rgba(0,242,254,0.16)" : "rgba(255,0,127,0.18)"};color:${q.type === "RANK" ? "#00f2fe" : "#ff85a2"};font-weight:900;">
+                    ${q.type === "RANK" ? "🏆 排位里程碑" : "👑 巅峰里程碑"}
+                  </span>
+                  <div style="font-size:15px;font-weight:900;color:#ffffff;margin-top:5px;">${q.title}</div>
+                  <div style="font-size:12px;color:#94a3b8;margin-top:2px;">${q.desc}</div>
+                </div>
+                ${btnHtml}
+              </div>
+
+              <div>
+                <div style="font-size:12px;color:#ffd700;margin-bottom:5px;">奖励：${rParts.join(" · ")}</div>
+                <div style="width:100%;height:7px;border-radius:999px;background:#050811;border:1px solid #334155;overflow:hidden;">
+                  <div style="height:100%;width:${pct}%;background:${prog.isDone ? "linear-gradient(90deg,#ffd700,#2ecc71)" : "linear-gradient(90deg,#00f2fe,#a29bfe)"};"></div>
+                </div>
+              </div>
+            </div>`;
+        }).join("")}
+      </div>
+    </div>`;
+
+  screen.classList.add("active", "ge-sq-open");
+};
+
+SeasonQuestSystem.close = function() {
+  const screen = document.getElementById("screen-season-quests");
+  if (screen) screen.classList.remove("active", "ge-sq-open");
+};
+
+// 初始化挂载顶部【🔥 S1 赛季】徽标与红点状态，并在每次登录账号或战后同步更新
+window.addEventListener("DOMContentLoaded", () => {
+  SeasonQuestSystem.syncTopBadge();
+  setInterval(() => SeasonQuestSystem.syncTopBadge(), 2500);
+});
+</script>
 
 </body>
 </html>
