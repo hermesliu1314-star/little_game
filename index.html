@@ -19769,6 +19769,69 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 })();
 </script>
+<style>
+/* CSS级最高优先级硬隔离：严禁秘宝商店、珍品典藏、皮肤工坊及弹窗内显示任何真实评分详解按钮 */
+#screen-shop .btn-real-perf-detail,
+#screen-treasure .btn-real-perf-detail,
+#screen-skins .btn-real-perf-detail,
+#screen-ach .btn-real-perf-detail,
+#modal-universal .btn-real-perf-detail {
+  display: none !important;
+}
+</style>
+
+<script>
+/* ==========================================================================
+   彻底根除秘宝商店卡片误显示【📊 真实评分详解 >>】：特征精准识别 + 黑名单自动收录
+   ========================================================================== */
+(function strictlyIsolateShopFromWeaponDetail() {
+  const SHOP_CARD_KEYWORDS = ["购 ", "炼金药水", "军火胶囊", "排位道具", "背包持有:", "单人战斗中使用", "局后结算自动消耗"];
+
+  function isShopOrItemCard(card) {
+    if (!card) return true;
+    if (card.closest("#screen-shop, #screen-treasure, #screen-skins, #screen-ach, #modal-universal")) return true;
+    const txt = card.innerText || "";
+    return SHOP_CARD_KEYWORDS.some(kw => txt.includes(kw));
+  }
+
+  function purgeAllShopDetailButtons() {
+    document.querySelectorAll(".card-3d").forEach(card => {
+      if (isShopOrItemCard(card)) {
+        // 1. 立即移除该卡片上的真实评分详解按钮与真实评分文本
+        card.querySelectorAll(".btn-real-perf-detail, .btn-wep-detail").forEach(b => b.remove());
+        card.querySelectorAll("div, span").forEach(el => {
+          const t = (el.textContent || "").trim();
+          if (t.startsWith("真实评分") || t.includes("Real Point")) el.remove();
+        });
+
+        // 2. 自动把该商品名称写入动态秘宝排除黑名单（确保战斗与结算也100%无视它）
+        const titleEl = card.querySelector("b, strong, h3, h4, .card-head span");
+        const itemName = (titleEl?.textContent || "").trim().replace(/^【|】$/g, "");
+        if (itemName && itemName.length <= 20) {
+          try {
+            const saved = JSON.parse(localStorage.getItem("GE_V10_VAULT_BLACKLIST") || "[]");
+            if (!saved.includes(itemName)) {
+              saved.push(itemName);
+              localStorage.setItem("GE_V10_VAULT_BLACKLIST", JSON.stringify(saved));
+            }
+          } catch (e) {}
+        }
+      }
+    });
+  }
+
+  // 在每次页面切换、点击按钮及初始化后执行净化
+  document.addEventListener("click", () => {
+    setTimeout(purgeAllShopDetailButtons, 20);
+    setTimeout(purgeAllShopDetailButtons, 120);
+  });
+
+  window.addEventListener("DOMContentLoaded", () => {
+    purgeAllShopDetailButtons();
+    setTimeout(purgeAllShopDetailButtons, 200);
+  });
+})();
+</script>
 
 </body>
 </html>
