@@ -20806,6 +20806,231 @@ window.BuildFull200AchievementsList = function() {
   } catch (e) {}
 })();
 </script>
+<script>
+/* ==========================================================================
+   1. 完整 200 项荣耀成就无报错生成引擎（8大史诗系列 × 25阶 = 200项独立成就）
+   ========================================================================== */
+window.CreateSafe200Achievements = function() {
+  const list200 = new Array();
+  const add = (id, cat, title, desc, fn, target, pts, gold, rewardTitle = "") => {
+    list200.push({ id, cat, title, desc, getVal: fn, target, pts, gold, rewardTitle });
+  };
+
+  const getTotalMatches = d => Array.isArray(d.matchHistory) ? d.matchHistory.length : (d.stats?.totalGames || 0);
+  const getTotalWins    = d => Array.isArray(d.matchHistory) ? d.matchHistory.filter(m => m.won).length : (d.stats?.wins || 0);
+  const getTotalProf    = d => Object.values(d.weaponProf || {}).reduce((s, v) => s + (Number(v) || 0), 0);
+  const getMaxRealScore = d => {
+    const logs = d.weaponPerfLogs || {};
+    let maxS = 0;
+    const mult = 1 + Math.floor((d.peakPoints || 0) / 100) * 0.05;
+    Object.values(logs).forEach(arr => {
+      const sum = (arr || []).reduce((s, x) => s + (Number(x.gain) || 0), 0);
+      const real = Math.round(sum * mult);
+      if (real > maxS) maxS = real;
+    });
+    return maxS;
+  };
+
+  // 1. 排位征程系列（25 项：1★ ~ 480★）
+  for (let i = 0; i < 25; i++) {
+    const st = i === 0 ? 1 : i * 20;
+    const tName = st === 20 ? "破晓之翼" : (st === 40 ? "广寒月桂" : (st === 100 ? "曜阳圣冕" : (st === 200 ? "星寰主宰" : (st === 480 ? "万界至尊" : ""))));
+    add(`ach_rk_${i+1}`, "排位征程", `排位登阶 · ${st}星达成`, `排位总星数累计达到 ${st}★`, d => d.rankStars || 0, st, 10 + i * 5, 500 + i * 400, tName);
+  }
+
+  // 2. 巅峰对决系列（25 项：100分 ~ 6100分）
+  for (let i = 0; i < 25; i++) {
+    const pk = 100 + i * 250;
+    const tName = pk === 1600 ? "寒江独钓翁" : (pk === 3100 ? "御风凌虚客" : (pk === 4600 ? "乾坤逆转者" : (pk === 6100 ? "万古独尊" : "")));
+    add(`ach_pk_${i+1}`, "巅峰对决", `巅峰问鼎 · ${pk}分突破`, `巅峰对决积分达到 ${pk} 分`, d => d.peakPoints || 0, pk, 15 + i * 6, 800 + i * 500, tName);
+  }
+
+  // 3. 百战沙场系列（25 项：1场 ~ 480场）
+  for (let i = 0; i < 25; i++) {
+    const mc = i === 0 ? 1 : i * 20;
+    const tName = mc === 60 ? "百战老兵" : (mc === 200 ? "沙场宿将" : (mc === 480 ? "千锤百炼" : ""));
+    add(`ach_mc_${i+1}`, "百战沙场", `沙场历练 · 参战${mc}场`, `累计完成 ${mc} 场正式对局`, getTotalMatches, mc, 10 + i * 3, 400 + i * 250, tName);
+  }
+
+  // 4. 常胜将军系列（25 项：1胜 ~ 240胜）
+  for (let i = 0; i < 25; i++) {
+    const wn = i === 0 ? 1 : i * 10;
+    const tName = wn === 30 ? "常胜将军" : (wn === 100 ? "百胜战神" : (wn === 240 ? "不败神话" : ""));
+    add(`ach_wn_${i+1}`, "常胜将军", `凯旋荣耀 · 累计${wn}胜`, `在演武对局中累计获胜 ${wn} 场`, getTotalWins, wn, 12 + i * 4, 500 + i * 300, tName);
+  }
+
+  // 5. 万象华彩系列（25 项：皮肤收藏 1款 ~ 49款）
+  for (let i = 0; i < 25; i++) {
+    const sk = 1 + i * 2;
+    const tName = sk === 9 ? "华彩鉴赏家" : (sk === 29 ? "珍品收藏家" : (sk === 49 ? "万象主宰" : ""));
+    add(`ach_sk_${i+1}`, "万象华彩", `神兵涂装 · 收藏${sk}款`, `累计解锁并拥有 ${sk} 款武器皮肤`, d => (d.ownedSkins || []).length, sk, 15 + i * 4, 600 + i * 300, tName);
+  }
+
+  // 6. 神兵精通系列（25 项：累计熟练度 20000 ~ 500000）
+  for (let i = 0; i < 25; i++) {
+    const pf = (i + 1) * 20000;
+    const tName = pf === 60000 ? "兵器大师" : (pf === 240000 ? "万兵宗师" : (pf === 500000 ? "天衣无缝·剑圣" : ""));
+    add(`ach_pf_${i+1}`, "神兵精通", `兵道淬炼 · 总熟练${pf}`, `全武器累计熟练度达到 ${pf}`, getTotalProf, pf, 12 + i * 4, 500 + i * 300, tName);
+  }
+
+  // 7. 神兵战力系列（25 项：单武器真实评分 600 ~ 15000）
+  for (let i = 0; i < 25; i++) {
+    const rs = (i + 1) * 600;
+    const tName = rs === 2400 ? "天穹冰蓝之锋" : (rs === 4800 ? "紫极星晶战神" : (rs === 7800 ? "圣殿鎏金统帅" : (rs === 10200 ? "焚天赤红霸主" : (rs === 15000 ? "七彩创世神兵使" : ""))));
+    add(`ach_rs_${i+1}`, "神兵战力", `荣耀战力 · 评分破${rs}`, `任意单把武器真实评分达到 ${rs} 分`, getMaxRealScore, rs, 15 + i * 5, 700 + i * 400, tName);
+  }
+
+  // 8. 富甲天下与圣殿守信系列（25 项：15项金币 + 10项信誉分）
+  for (let i = 0; i < 15; i++) {
+    const gd = (i + 1) * 20000;
+    const tName = gd === 60000 ? "腰缠万贯" : (gd === 300000 ? "诸神财阀" : "");
+    add(`ach_gd_${i+1}`, "富甲天下", `金库充盈 · 持有${gd}金`, `当前金币储备达到 ${gd}`, d => d.gold || 0, gd, 10 + i * 3, 500 + i * 200, tName);
+  }
+  for (let c = 1; c <= 10; c++) {
+    const reqCred = Math.min(100, 80 + c * 2);
+    const tName = c === 10 ? "圣殿守信楷模" : "";
+    add(`ach_cr_${c}`, "圣殿守信", `守信之星 · 第${c}阶`, `账号信誉分保持在 ${reqCred} 分以上`, d => d.creditScore ?? 100, reqCred, 15 + c * 2, 600 + c * 150, tName);
+  }
+
+  return list200;
+};
+</script>
+<script>
+/* ==========================================================================
+   2. 挂载 200 项成就到 GodsAchTitleSystem + 分类筛选 + 一键全部领取 + 舒适分页
+   ========================================================================== */
+(function attachSafe200AchievementsUI() {
+  if (typeof GodsAchTitleSystem === "undefined" || typeof window.CreateSafe200Achievements !== "function") return;
+
+  GodsAchTitleSystem.ACH_LIST = window.CreateSafe200Achievements();
+  GodsAchTitleSystem.achCat = "ALL";
+  GodsAchTitleSystem.achPage = 1;
+  GodsAchTitleSystem.achPerPage = 8;
+
+  const _origClaimSingle = GodsAchTitleSystem.claimAch.bind(GodsAchTitleSystem);
+  GodsAchTitleSystem.claimAch = function(achId) {
+    const item = this.ACH_LIST.find(a => a.id === achId);
+    _origClaimSingle(achId);
+    if (item && item.rewardTitle && DeviceProfile?.data) {
+      if (!Array.isArray(DeviceProfile.data.unlockedTitles)) DeviceProfile.data.unlockedTitles = new Array();
+      if (!DeviceProfile.data.unlockedTitles.includes(item.rewardTitle)) {
+        DeviceProfile.data.unlockedTitles.push(item.rewardTitle);
+        DeviceProfile.save();
+      }
+    }
+  };
+
+  GodsAchTitleSystem.claimAllReady = function() {
+    const d = DeviceProfile?.data;
+    if (!d) return;
+    if (!Array.isArray(d.claimedAch)) d.claimedAch = new Array();
+    if (!Array.isArray(d.unlockedTitles)) d.unlockedTitles = new Array("初入演武场");
+
+    let count = 0, totalPts = 0, totalGold = 0;
+    this.ACH_LIST.forEach(a => {
+      if (!d.claimedAch.includes(a.id) && a.getVal(d) >= a.target) {
+        d.claimedAch.push(a.id);
+        totalPts += a.pts;
+        totalGold += a.gold;
+        if (a.rewardTitle && !d.unlockedTitles.includes(a.rewardTitle)) {
+          d.unlockedTitles.push(a.rewardTitle);
+        }
+        count++;
+      }
+    });
+
+    if (count === 0) return Game.toast("当前暂无可领取的新成就奖励！");
+    d.achPoints = (Number(d.achPoints) || 0) + totalPts;
+    d.points = d.achPoints;
+    d.score = d.achPoints;
+    d.gold = (Number(d.gold) || 0) + totalGold;
+    DeviceProfile.save();
+
+    if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+    try { AudioFX.play("win"); } catch (e) {}
+    Game.toast(`🎉 一键领取 ${count} 项成就！共获 ✨ +${totalPts} 成就点 & 💰 +${totalGold} 金币！`);
+    this.open();
+  };
+
+  const _origOpen = GodsAchTitleSystem.open.bind(GodsAchTitleSystem);
+  GodsAchTitleSystem.open = function() {
+    _origOpen();
+    if (this.activeTab !== "ach") return;
+
+    const screen = document.getElementById("screen-ge-ach-titles");
+    const container = screen?.firstElementChild;
+    const gridEl = container?.lastElementChild;
+    if (!container || !gridEl) return;
+
+    const d = DeviceProfile?.data || {};
+    const claimedSet = new Set(Array.isArray(d.claimedAch) ? d.claimedAch : new Array());
+    const readyCount = this.ACH_LIST.filter(a => !claimedSet.has(a.id) && a.getVal(d) >= a.target).length;
+    const cats = new Array("ALL", "排位征程", "巅峰对决", "百战沙场", "常胜将军", "万象华彩", "神兵精通", "神兵战力", "富甲天下", "圣殿守信");
+
+    const filtered = this.achCat === "ALL" ? this.ACH_LIST : this.ACH_LIST.filter(a => a.cat === this.achCat);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / this.achPerPage));
+    if (this.achPage > totalPages) this.achPage = totalPages;
+    if (this.achPage < 1) this.achPage = 1;
+    const pageList = filtered.slice((this.achPage - 1) * this.achPerPage, this.achPage * this.achPerPage);
+
+    const filterBarHtml = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:rgba(15,23,42,0.9);padding:10px 12px;border-radius:12px;border:1px solid rgba(0,242,254,0.3);">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${cats.map(c => `
+            <button type="button" class="tab-btn" style="padding:4px 10px;font-size:12px;${this.achCat === c ? "border-color:#ffd700;color:#ffd700;background:rgba(255,215,0,0.16);font-weight:900;" : ""}"
+              onclick="GodsAchTitleSystem.achCat='${c}';GodsAchTitleSystem.achPage=1;GodsAchTitleSystem.open()">
+              ${c === "ALL" ? `全部 (${this.ACH_LIST.length})` : c}
+            </button>`).join("")}
+        </div>
+        <button type="button" class="btn btn-gold" style="padding:6px 14px;font-size:12.5px;font-weight:900;" onclick="GodsAchTitleSystem.claimAllReady()">
+          🎁 一键领取全部达成 (${readyCount})
+        </button>
+      </div>`;
+
+    const cardsHtml = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(390px,1fr));gap:12px;">
+        ${pageList.map(a => {
+          const curVal = a.getVal(d);
+          const isDone = curVal >= a.target;
+          const isClaimed = claimedSet.has(a.id);
+          const pct = Math.min(100, Math.round((curVal / Math.max(1, a.target)) * 100));
+          const btnHtml = isClaimed
+            ? `<button type="button" class="btn" disabled style="opacity:0.55;min-width:100px;">✔ 已领取</button>`
+            : (isDone
+              ? `<button type="button" class="btn btn-gold" style="min-width:100px;font-weight:900;" onclick="GodsAchTitleSystem.claimAch('${a.id}')">🎁 领取奖励</button>`
+              : `<button type="button" class="btn" disabled style="opacity:0.5;min-width:100px;">${curVal} / ${a.target}</button>`);
+
+          return `
+            <div style="padding:14px 16px;border-radius:14px;background:rgba(12,18,34,0.94);border:1.5px solid ${isClaimed ? "#334155" : (isDone ? "#ffd700" : "rgba(0,242,254,0.28)")};display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+                <div>
+                  <span style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:rgba(0,242,254,0.14);color:#00f2fe;">${a.cat}</span>
+                  <div style="font-size:15px;font-weight:900;color:#ffffff;margin-top:3px;">${a.title}</div>
+                  <div style="font-size:12px;color:#94a3b8;margin-top:2px;">${a.desc}</div>
+                </div>
+                ${btnHtml}
+              </div>
+              <div>
+                <div style="font-size:12px;color:#ffd700;margin-bottom:4px;">
+                  奖励：✨ +${a.pts} 成就点 &nbsp;|&nbsp; 💰 +${a.gold} 金币 ${a.rewardTitle ? `&nbsp;|&nbsp; 👑 称号【${a.rewardTitle}】` : ""}
+                </div>
+                <div style="width:100%;height:6px;border-radius:999px;background:#050811;border:1px solid #334155;overflow:hidden;">
+                  <div style="height:100%;width:${pct}%;background:${isDone ? "#2ecc71" : "#00f2fe"};"></div>
+                </div>
+              </div>
+            </div>`;
+        }).join("")}
+      </div>
+      <div style="display:flex;justify-content:center;align-items:center;gap:16px;padding:10px;border-top:1px solid rgba(255,215,0,0.2);">
+        <button type="button" class="btn" ${this.achPage <= 1 ? "disabled" : ""} onclick="GodsAchTitleSystem.achPage--;GodsAchTitleSystem.open()">◀ 上一页</button>
+        <span style="font-size:13.5px;font-weight:900;color:#ffd700;">第 ${this.achPage} / ${totalPages} 页（共 ${filtered.length} 项成就）</span>
+        <button type="button" class="btn btn-cyan" ${this.achPage >= totalPages ? "disabled" : ""} onclick="GodsAchTitleSystem.achPage++;GodsAchTitleSystem.open()">下一页 ▶</button>
+      </div>`;
+
+    gridEl.outerHTML = filterBarHtml + cardsHtml;
+  };
+})();
+</script>
 
 </body>
 </html>
