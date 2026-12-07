@@ -22581,5 +22581,141 @@ body:not(.ge-in-weapon-hall) .btn-wep-detail {
   }, 400);
 })();
 </script>
+<script>
+/* ==========================================================================
+   终极防重领保险库：永久成就终身锁死不回退 + 赛季任务单季独立防刷锁
+   ========================================================================== */
+(function installAchievementAndSeasonClaimLock() {
+  function getCurUid() {
+    return DeviceProfile?.data?.accountUid || localStorage.getItem("GE_V10_CURRENT_UID") || "DEFAULT";
+  }
+
+  // 1. 永久成就终身保险库（读写与并集锁死）
+  function loadPermAchVault(uid) {
+    try {
+      const arr = JSON.parse(localStorage.getItem("GE_V10_PERM_ACH_VAULT_" + uid) || "[]");
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  function savePermAchVault(uid, ids) {
+    try {
+      const merged = Array.from(new Set([...loadPermAchVault(uid), ...ids]));
+      localStorage.setItem("GE_V10_PERM_ACH_VAULT_" + uid, JSON.stringify(merged));
+      return merged;
+    } catch (e) { return ids; }
+  }
+
+  // 2. 赛季任务单季独立保险库（按 uid + 赛季号严格隔离）
+  function loadSeasonQuestVault(uid, seasonNum) {
+    try {
+      const arr = JSON.parse(localStorage.getItem(`GE_V10_SQ_VAULT_${uid}_S${seasonNum}`) || "[]");
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  function saveSeasonQuestVault(uid, seasonNum, ids) {
+    try {
+      const merged = Array.from(new Set([...loadSeasonQuestVault(uid, seasonNum), ...ids]));
+      localStorage.setItem(`GE_V10_SQ_VAULT_${uid}_S${seasonNum}`, JSON.stringify(merged));
+      return merged;
+    } catch (e) { return ids; }
+  }
+
+  // 3. 同步合并内存档案与独立保险库（确保刷新、切号、跨赛季永不丢失已领取记录）
+  function syncAllClaimedVaults() {
+    const d = typeof DeviceProfile !== "undefined" ? DeviceProfile.data : null;
+    if (!d) return;
+    const uid = getCurUid();
+
+    // 同步 200 项永久成就已领列表（终身只增不减）
+    const curPerm = Array.isArray(d.claimedAch) ? d.claimedAch : [];
+    const lockedPerm = savePermAchVault(uid, curPerm);
+    d.claimedAch = lockedPerm;
+    d.achClaimed = lockedPerm;
+
+    // 同步当前赛季任务的已领列表（仅隔离当前赛季，下个新赛季自然开启全新任务）
+    const curS = (typeof SeasonQuestSystem !== "undefined" && typeof SeasonQuestSystem.getCurSeason === "function")
+      ? SeasonQuestSystem.getCurSeason()
+      : (d.peakSeasonNum || 1);
+
+    if (!d.seasonQuestState || Number(d.seasonQuestState.season) !== Number(curS)) {
+      d.seasonQuestState = { season: curS, claimed: [] };
+    }
+    const curSq = Array.isArray(d.seasonQuestState.claimed) ? d.seasonQuestState.claimed : [];
+    d.seasonQuestState.claimed = saveSeasonQuestVault(uid, curS, curSq);
+  }
+
+  // 挂载到标准化与保存钩子：任何时刻保存前先执行保险库并集锁定
+  if (typeof window.NormalizeFullAccountFields === "function") {
+    const _prevNormVault = window.NormalizeFullAccountFields;
+    window.NormalizeFullAccountFields = function(obj, uid, slot) {
+      const res = _prevNormVault(obj, uid, slot);
+      const targetUid = uid || res.accountUid || getCurUid();
+      const lockedPerm = savePermAchVault(targetUid, Array.isArray(res.claimedAch) ? res.claimedAch : []);
+      res.claimedAch = lockedPerm;
+      res.achClaimed = lockedPerm;
+
+      const sNum = res.seasonQuestState?.season || res.peakSeasonNum || 1;
+      if (!res.seasonQuestState) res.seasonQuestState = { season: sNum, claimed: [] };
+      res.seasonQuestState.claimed = saveSeasonQuestVault(targetUid, sNum, Array.isArray(res.seasonQuestState.claimed) ? res.seasonQuestState.claimed : []);
+      return res;
+    };
+  }
+
+  // 拦截单次与一键领取永久成就：立刻写入终身保险库
+  if (typeof GodsAchTitleSystem !== "undefined") {
+    const _origSingle = GodsAchTitleSystem.claimAch.bind(GodsAchTitleSystem);
+    GodsAchTitleSystem.claimAch = function(achId) {
+      syncAllClaimedVaults();
+      _origSingle(achId);
+      syncAllClaimedVaults();
+      if (typeof DeviceProfile !== "undefined") DeviceProfile.save();
+    };
+
+    if (typeof GodsAchTitleSystem.claimAllReady === "function") {
+      const _origAll = GodsAchTitleSystem.claimAllReady.bind(GodsAchTitleSystem);
+      GodsAchTitleSystem.claimAllReady = function() {
+        syncAllClaimedVaults();
+        _origAll();
+        syncAllClaimedVaults();
+        if (typeof DeviceProfile !== "undefined") DeviceProfile.save();
+      };
+    }
+  }
+
+  // 拦截赛季任务领取：立刻写入当季独立保险库，本季刷新绝不重复亮起
+  if (typeof SeasonQuestSystem !== "undefined") {
+    const _origSQClaim = SeasonQuestSystem.claim.bind(SeasonQuestSystem);
+    SeasonQuestSystem.claim = function(questId) {
+      syncAllClaimedVaults();
+      _origSQClaim(questId);
+      syncAllClaimedVaults();
+      if (typeof DeviceProfile !== "undefined") DeviceProfile.save();
+    };
+
+    const _origSQEnsure = SeasonQuestSystem.ensureData.bind(SeasonQuestSystem);
+    SeasonQuestSystem.ensureData = function() {
+      const st = _origSQEnsure();
+      syncAllClaimedVaults();
+      return st;
+    };
+  }
+
+  // 登录后与页面加载时立即执行一次保险库校验
+  if (typeof AccountGate !== "undefined" && typeof AccountGate.loginAccount === "function") {
+    const _vaultLogin = AccountGate.loginAccount.bind(AccountGate);
+    AccountGate.loginAccount = function(uid) {
+      _vaultLogin(uid);
+      syncAllClaimedVaults();
+      if (typeof DeviceProfile !== "undefined") DeviceProfile.save();
+    };
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    syncAllClaimedVaults();
+  });
+})();
+</script>
 </body>
 </html>
