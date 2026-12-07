@@ -16154,6 +16154,97 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   账号登录殿堂增强：清理 UID:undefined 脏数据 + 增加【🗑️ 删除账号】安全确认功能
+   ========================================================================== */
+(function enhanceAccountLoginWithDelete() {
+  if (typeof AccountGate === "undefined") return;
+
+  // 1. 清理注册表中的 undefined 脏数据，并确保主账号完整保留
+  const _origLoadReg = AccountGate.loadRegistry.bind(AccountGate);
+  AccountGate.loadRegistry = function() {
+    const reg = _origLoadReg();
+    let changed = false;
+    Object.keys(reg).forEach(k => {
+      if (!k || k === "undefined" || reg[k]?.accountUid === "undefined") {
+        delete reg[k];
+        changed = true;
+      }
+    });
+    if (changed) this.saveRegistry(reg);
+    return reg;
+  };
+
+  // 2. 删除指定小号/多余账号（主账号受保护，若当前正登录该账号则自动切回主账号）
+  AccountGate.deleteAccount = function(uid) {
+    const reg = this.loadRegistry();
+    const target = reg[uid];
+    if (!target) return;
+
+    const mainUid = this.makeUID(0);
+    if (uid === mainUid && Object.keys(reg).length <= 1) {
+      return alert("⛔ 唯一的本机主账号受永久保护，不可删除！");
+    }
+
+    const ok = confirm(`⚠️ 确定要永久删除账号【${target.nickname}】（UID: ${uid}）吗？\n删除后该账号的段位、信誉分与所有资产将无法恢复！`);
+    if (!ok) return;
+
+    delete reg[uid];
+    this.saveRegistry(reg);
+
+    // 若删掉的是当前正激活的账号，自动切回主账号
+    if (localStorage.getItem(this.ACTIVE_KEY) === uid) {
+      localStorage.setItem(this.ACTIVE_KEY, mainUid);
+    }
+
+    if (typeof Game !== "undefined" && Game.toast) {
+      Game.toast(`🗑️ 已删除账号【${target.nickname}】！`);
+    }
+    this.openLoginScreen();
+  };
+
+  // 3. 重绘登录殿堂列表：为每个可删除的账号（小号及多余旧账号）附上【🗑️ 删除】按钮
+  const _origOpenLogin = AccountGate.openLoginScreen.bind(AccountGate);
+  AccountGate.openLoginScreen = function() {
+    _origOpenLogin();
+    const gate = document.getElementById("account-login-gate");
+    if (!gate) return;
+
+    const mainUid = this.makeUID(0);
+    gate.querySelectorAll(".acc-card").forEach(card => {
+      const loginBtn = card.querySelector("button[onclick*='loginAccount']");
+      if (!loginBtn) return;
+
+      const m = (loginBtn.getAttribute("onclick") || "").match(/loginAccount\('([^']+)'\)/);
+      const uid = m ? m[1] : "";
+      if (!uid) return;
+
+      // 主账号(MAIN)保留永久保护标签；所有小号与旧版重复账号均显示红色【🗑️ 删除】按钮
+      const isMain = uid === mainUid;
+      if (!isMain && !card.querySelector(".btn-del-acc")) {
+        const btnGroup = document.createElement("div");
+        btnGroup.style.cssText = "display:flex;gap:8px;align-items:center;";
+        loginBtn.parentNode.insertBefore(btnGroup, loginBtn);
+        btnGroup.appendChild(loginBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-del-acc";
+        delBtn.style.cssText = "background:rgba(255,71,87,0.18);border:1.5px solid #ff4757;color:#ff6b81;padding:8px 12px;font-weight:900;cursor:pointer;";
+        delBtn.textContent = "🗑️ 删除";
+        delBtn.onclick = () => AccountGate.deleteAccount(uid);
+        btnGroup.appendChild(delBtn);
+      }
+    });
+  };
+
+  // 若当前登录界面正打开，立即刷新一遍
+  if (document.getElementById("account-login-gate")) {
+    AccountGate.openLoginScreen();
+  }
+})();
+</script>
 
 </body>
 </html>
