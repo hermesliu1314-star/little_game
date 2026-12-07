@@ -15405,6 +15405,69 @@ const WeaponGridCleanPager = {
   });
 })();
 </script>
+<script>
+/* ==========================================================================
+   性能急救总补丁：熔断所有 DOM 观察器死循环，改为点击导航/翻页按需执行（零卡顿）
+   ========================================================================== */
+(function stopAllObserverLoopsAndSmoothNav() {
+  // 1. 熔断导致点击卡死的全局 MutationObserver 死循环
+  const NativeMO = window.MutationObserver;
+  window.MutationObserver = function(cb) {
+    let locked = false;
+    const safeCb = function(mutations, observer) {
+      if (locked) return;
+      locked = true;
+      requestAnimationFrame(() => {
+        try { cb(mutations, observer); } catch (e) {}
+        setTimeout(() => { locked = false; }, 250);
+      });
+    };
+    return new NativeMO(safeCb);
+  };
+
+  // 2. 纯按需安全刷新武器信息页（仅在切入武器信息或翻页时单次运行，零后台循环开销）
+  function refreshWeaponPageOnce() {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const isWeaponPage = activeScreen.id.includes("weapon") ||
+      (activeScreen.textContent || "").includes("武器信息与战力精通殿堂");
+    if (!isWeaponPage) return;
+
+    const knownWeapons = ["刀", "枪", "双枪", "小龙", "大龙", "雷", "过载爆破", "噬魂", "陨星", "圣剑", "终焉创世", "寂灭星陨刃", "灭世·太古混沌龙神", "神罚·天罚诸神黄昏", "太初·始祖创世神话终焉之刃"];
+    const sorted = knownWeapons.slice().sort((a, b) => b.length - a.length);
+
+    activeScreen.querySelectorAll(".card-3d").forEach(card => {
+      if (card.closest("#modal-universal")) return;
+      if (!card.dataset.geWeapon) {
+        const txt = card.innerText || "";
+        card.dataset.geWeapon = sorted.find(w => txt.includes(w)) || "刀";
+      }
+      if (!card.querySelector(".btn-real-perf-detail")) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-real-perf-detail";
+        btn.dataset.geWeapon = card.dataset.geWeapon;
+        btn.textContent = "📊 真实评分详解 >>";
+        card.appendChild(btn);
+      }
+    });
+
+    if (typeof WeaponGridCleanPager !== "undefined") {
+      WeaponGridCleanPager.applyLayoutAndPagination();
+    }
+    if (typeof RealScorePalette !== "undefined") {
+      RealScorePalette.colorizeAllVisible();
+    }
+  }
+
+  // 仅在点击顶部导航栏切换页面时触发一次
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#global-navbar .nav-btn")) {
+      setTimeout(refreshWeaponPageOnce, 60);
+    }
+  });
+})();
+</script>
 
 </body>
 </html>
