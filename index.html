@@ -19379,6 +19379,39 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 })();
 </script>
+<script>
+/* ==========================================================================
+   修复：Creator 第二页【🗑️ 彻底清除】与【🛠️ 修复数据】按钮改为内联 onclick 确保100%响应
+   ========================================================================== */
+(function fixCreatorActionButtonsOnclick() {
+  if (typeof CreatorAccountManager === "undefined") return;
+
+  const _wrapRender = CreatorAccountManager.renderAccountsTab.bind(CreatorAccountManager);
+  CreatorAccountManager.renderAccountsTab = function() {
+    const html = _wrapRender();
+    const wrap = document.createElement("div");
+    wrap.innerHTML = html;
+
+    wrap.querySelectorAll("button[onclick*='inspectingUid']").forEach(btn => {
+      const m = (btn.getAttribute("onclick") || "").match(/inspectingUid='([^']+)'/);
+      const uid = m ? m[1] : "";
+      if (!uid || !btn.parentElement) return;
+
+      const repBtn = btn.parentElement.querySelector(".btn-remote-repair");
+      if (repBtn) {
+        repBtn.setAttribute("onclick", `window.CreatorRemoteRepairAccount('${uid}')`);
+      }
+
+      const purgeBtn = btn.parentElement.querySelector(".btn-purge-ghost");
+      if (purgeBtn) {
+        purgeBtn.setAttribute("onclick", `if(confirm('确定要从 Creator 名录中彻底清除该账号记录（${uid}）吗？')){window.PurgeAccountCompletely('${uid}');}`);
+      }
+    });
+
+    return wrap.innerHTML;
+  };
+})();
+</script>
 
 </body>
 </html>
