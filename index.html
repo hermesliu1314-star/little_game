@@ -20046,6 +20046,113 @@ window.addEventListener("DOMContentLoaded", () => {
   }, true);
 })();
 </script>
+<script>
+/* ==========================================================================
+   彻底根治成就与称号无反应：补全原版 stats 统计对象与 achievements 字典 + 异常安全兜底
+   ========================================================================== */
+(function repairAchStatsAndTitleHandlers() {
+  // 1. 补全原版成就系统必须依赖的 stats 统计全字段与 achievements 对象
+  function ensureFullStatsAndAchObj(d) {
+    if (!d || typeof d !== "object") return;
+    if (!d.achievements || typeof d.achievements !== "object" || Array.isArray(d.achievements)) {
+      d.achievements = {};
+    }
+    if (!d.stats || typeof d.stats !== "object") {
+      d.stats = {};
+    }
+    const statDefaults = {
+      wins: 0, losses: 0, totalGames: 0, pvpWins: 0, peakWins: 0,
+      maxStreak: 0, curStreak: 0, kills: 0, dmgDealt: 0,
+      skinsOwned: Array.isArray(d.ownedSkins) ? d.ownedSkins.length : 0,
+      goldSpent: 0, gachaCount: 0, friendsCount: Array.isArray(d.friends) ? d.friends.length : 0
+    };
+    Object.keys(statDefaults).forEach(k => {
+      if (typeof d.stats[k] !== "number" || Number.isNaN(d.stats[k])) {
+        d.stats[k] = statDefaults[k];
+      }
+    });
+    if (!Array.isArray(d.unlockedTitles)) d.unlockedTitles = ["初入演武场"];
+    if (!d.equippedTitle || d.equippedTitle === "undefined") d.equippedTitle = "初入演武场";
+    if (!d.title || d.title === "undefined") d.title = d.equippedTitle;
+  }
+
+  if (typeof window.NormalizeFullAccountFields === "function") {
+    const _prevNormStats = window.NormalizeFullAccountFields;
+    window.NormalizeFullAccountFields = function(obj, uid, slot) {
+      ensureFullStatsAndAchObj(obj);
+      const res = _prevNormStats(obj, uid, slot);
+      ensureFullStatsAndAchObj(res);
+      return res;
+    };
+  }
+
+  if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+    ensureFullStatsAndAchObj(DeviceProfile.data);
+    DeviceProfile.save();
+  }
+
+  // 2. 给原版 Game 上所有与成就、称号相关的函数包裹安全防护，防止因单个旧字段报错中断后续点击
+  if (typeof Game !== "undefined") {
+    ["renderAchievements", "renderTitles", "equipTitle", "claimAch", "claimAchievement", "syncTopBar"].forEach(fnName => {
+      if (typeof Game[fnName] === "function") {
+        const _origFn = Game[fnName].bind(Game);
+        Game[fnName] = function(...args) {
+          if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+            ensureFullStatsAndAchObj(DeviceProfile.data);
+          }
+          try {
+            return _origFn(...args);
+          } catch (err) {
+            console.warn("[SafeAchGuard]", fnName, err);
+          }
+        };
+      }
+    });
+  }
+
+  // 3. 捕获成就与称号界面中的“佩戴”/“装备”/“使用”按钮点击，确保立即佩戴并刷新画面
+  document.addEventListener("click", function(e) {
+    const activeScreen = document.querySelector(".screen.active");
+    if (!activeScreen) return;
+    const txtScreen = activeScreen.textContent || "";
+    if (!activeScreen.id.includes("ach") && !activeScreen.id.includes("title") && !(txtScreen.includes("成就") && txtScreen.includes("称号"))) {
+      return;
+    }
+
+    const btn = e.target.closest("button");
+    if (!btn || btn.closest("#global-navbar")) return;
+
+    const bTxt = (btn.textContent || "").trim();
+    if (bTxt === "佩戴" || bTxt === "装备" || bTxt === "使用称号" || bTxt.includes("佩戴")) {
+      const card = btn.closest(".card-3d");
+      const rawTitle = card?.querySelector("b, strong, h3, h4, .card-head span")?.textContent?.trim().replace(/^【|】$/g, "");
+      if (rawTitle && typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+        DeviceProfile.data.title = rawTitle;
+        DeviceProfile.data.equippedTitle = rawTitle;
+        DeviceProfile.save();
+        if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+        if (typeof Game !== "undefined" && Game.toast) Game.toast(`👑 已佩戴称号【${rawTitle}】！`);
+        // 刷新当前画面所有称号卡片的按钮状态
+        activeScreen.querySelectorAll(".card-3d").forEach(c => {
+          const cTitle = c.querySelector("b, strong, h3, h4, .card-head span")?.textContent?.trim().replace(/^【|】$/g, "");
+          const cBtn = Array.from(c.querySelectorAll("button")).find(x => (x.textContent || "").includes("佩戴"));
+          if (cBtn && cTitle) {
+            if (cTitle === rawTitle) {
+              cBtn.textContent = "✔ 佩戴中";
+              cBtn.style.borderColor = "#2ecc71";
+              cBtn.style.color = "#2ecc71";
+            } else if ((cBtn.textContent || "").includes("佩戴中")) {
+              cBtn.textContent = "佩戴";
+              cBtn.style.borderColor = "";
+              cBtn.style.color = "";
+            }
+          }
+        });
+      }
+    }
+  }, false);
+})();
+</script>
 
 </body>
 </html>
