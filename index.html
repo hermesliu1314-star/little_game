@@ -21931,6 +21931,95 @@ document.addEventListener("click", function(e) {
   };
 })();
 </script>
+<script>
+/* ==========================================================================
+   强硬物理锁死：剥离旧版所有监听 + 覆写词法 CreatorConsole.open + 绝不误读为 0
+   ========================================================================== */
+(function hardLockSingleCreatorConsole() {
+  if (typeof CreatorV2 === "undefined") return;
+
+  // 1. 直接覆写词法作用域中的 CreatorConsole.open（不走 window，直接覆盖原对象方法）
+  if (typeof CreatorConsole !== "undefined") {
+    CreatorConsole.open = function() {
+      CreatorV2.open();
+    };
+  }
+  window.CreatorConsole = {
+    hasPermission: () => CreatorV2.hasPermission(),
+    open: () => CreatorV2.open(),
+    mountButton: () => {}
+  };
+
+  // 2. 物理克隆替换顶部【👑 Creator】按钮，彻底洗掉它身上绑定的所有旧版事件监听器
+  function replaceNavCreatorButton() {
+    const oldBtn = document.getElementById("nav-btn-creator");
+    if (!oldBtn || oldBtn.dataset.hardLocked === "1") return;
+    const freshBtn = oldBtn.cloneNode(true);
+    freshBtn.dataset.hardLocked = "1";
+    freshBtn.removeAttribute("onclick");
+    freshBtn.addEventListener("click", function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      CreatorV2.open();
+    }, true);
+    oldBtn.parentNode.replaceChild(freshBtn, oldBtn);
+  }
+  replaceNavCreatorButton();
+
+  // 3. 强化数值应用监听：兼容读取 cv2-stars 与 cr-stars，绝不因为找不到输入框而重置为 0
+  document.addEventListener("click", function(e) {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const txt = (btn.textContent || "").trim();
+
+    if (txt.includes("应用段位与巅峰数值")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      const starEl = document.getElementById("cv2-stars") || document.getElementById("cr-stars");
+      const rptsEl = document.getElementById("cv2-rpts")  || document.getElementById("cr-rpts");
+      const peakEl = document.getElementById("cv2-peak")  || document.getElementById("cr-peak");
+      const penEl  = document.getElementById("cv2-pen")   || document.getElementById("cr-pen");
+
+      if (!starEl) return; // 如果连输入框都没找到，直接中止，绝不乱写 0
+
+      const s  = Math.max(0, Math.floor(Number(starEl.value || 0)));
+      const r  = Math.max(0, Math.min(100, Math.floor(Number(rptsEl?.value || 0))));
+      const p  = Math.max(0, Math.floor(Number(peakEl?.value || 0)));
+      const en = Math.max(0, Math.min(2000, Math.floor(Number(penEl?.value || 0))));
+
+      if (typeof DeviceProfile !== "undefined" && DeviceProfile.data) {
+        DeviceProfile.data.rankStars  = s;
+        DeviceProfile.data.stars      = s;
+        DeviceProfile.data.rankPoints = r;
+        DeviceProfile.data.peakPoints = p;
+        DeviceProfile.data.peak       = p;
+        DeviceProfile.data.peakEnergy = en;
+        DeviceProfile.save();
+
+        if (typeof AccountGate !== "undefined" && DeviceProfile.data.accountUid) {
+          const reg = AccountGate.loadRegistry();
+          if (reg[DeviceProfile.data.accountUid]) {
+            Object.assign(reg[DeviceProfile.data.accountUid], DeviceProfile.data);
+            AccountGate.saveRegistry(reg);
+          }
+        }
+      }
+
+      if (typeof Game !== "undefined" && Game.syncTopBar) Game.syncTopBar();
+      if (typeof BigEmblems !== "undefined" && BigEmblems.renderHomeShowcase) BigEmblems.renderHomeShowcase();
+      if (typeof SeasonQuestSystem !== "undefined" && SeasonQuestSystem.syncTopBadge) SeasonQuestSystem.syncTopBadge();
+      if (typeof Game !== "undefined" && Game.toast) {
+        Game.toast(`✅ 已锁定应用：总星数 ${s}★ (${r}/100) · 巅峰 ${p}分 (能量 ${en})！`);
+      }
+      CreatorV2.open();
+    }
+  }, true);
+
+  window.addEventListener("DOMContentLoaded", replaceNavCreatorButton);
+})();
+</script>
 
 </body>
 </html>
